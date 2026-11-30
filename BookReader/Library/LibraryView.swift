@@ -153,6 +153,7 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if !allSeries.isEmpty {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
                 Picker("Sort", selection: $sortRaw) {
@@ -174,6 +175,7 @@ struct LibraryView: View {
             }
         }
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 router.showImporter = true
@@ -229,6 +231,7 @@ struct SeriesTile: View {
             if hidden && settings.adultRequiresFaceID { Task { await lock.unlockAdult() } }
         })
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("series.\(series.fileTitle)")
     }
 }
 

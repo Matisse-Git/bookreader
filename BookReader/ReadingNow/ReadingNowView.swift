@@ -96,6 +96,7 @@ struct ReadingNowView: View {
                     WeekCard(seconds: weekSeconds, sessions: sessions)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("week")
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 30)

@@ -84,7 +84,9 @@ final class BookFormatTests: XCTestCase {
     }
 
     private func png() -> Data {
-        UIGraphicsImageRenderer(size: CGSize(width: 20, height: 30)).image { ctx in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 20, height: 30), format: format).image { ctx in
             UIColor.red.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 20, height: 30))
         }.pngData()!

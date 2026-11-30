@@ -30,6 +30,28 @@ final class ScreenshotTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
     }
 
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    /// Drags from the lower part of the screen to the upper part (or back), which scrolls reliably.
+    private func scroll(_ app: XCUIApplication, up: Bool = true) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.75 : 0.3))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.3 : 0.75))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        sleep(1)
+    }
+
+    /// The tab bar minimizes while scrolling down; scrolling back up brings the tabs back.
+    private func tab(_ app: XCUIApplication, _ name: String) -> Bool {
+        let button = app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        if !button.waitForExistence(timeout: 2) || !button.isHittable {
+            scroll(app, up: false)
+            scroll(app, up: false)
+        }
+        return tap(button)
+    }
+
     @MainActor
     func testFirstRun() {
         let app = XCUIApplication()
@@ -48,29 +70,29 @@ final class ScreenshotTests: XCTestCase {
         sleep(3)
         snap(app, "01-library")
 
-        app.swipeUp()
-        sleep(1)
+        scroll(app)
         snap(app, "02-library-scrolled")
-        app.swipeDown()
+        scroll(app, up: false)
 
-        if tap(button(app, startingWith: "Tidebreaker")) {
+        if tap(element(app, "series.Tidebreaker")) {
             sleep(2)
             snap(app, "03-series")
-            app.swipeUp()
-            sleep(1)
+            scroll(app)
             snap(app, "04-series-volumes")
             back(app)
+            sleep(1)
         }
 
-        if tap(button(app, startingWith: "Hollow Orbit")) {
+        if tap(element(app, "series.Hollow Orbit")) {
             sleep(2)
-            app.swipeUp()
-            sleep(1)
+            scroll(app)
             snap(app, "05-missing-volumes")
             back(app)
+            sleep(1)
         }
 
-        let tile = button(app, startingWith: "Iron Garden")
+        scroll(app)
+        let tile = element(app, "series.Iron Garden")
         if tile.waitForExistence(timeout: 3) {
             tile.press(forDuration: 1.2)
             sleep(1)
@@ -79,50 +101,44 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
         }
 
-        if tap(app.tabBars.buttons["Reading Now"]) {
+        if tab(app, "Reading Now") {
             sleep(2)
             snap(app, "07-reading-now")
-            app.swipeUp()
-            if tap(button(app, startingWith: "This week")) {
+            scroll(app)
+            scroll(app)
+            if tap(element(app, "week")) {
                 sleep(2)
                 snap(app, "08-stats")
                 back(app)
+                sleep(1)
             }
         }
 
-        if tap(app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Needs Review'")).firstMatch) {
+        if tab(app, "Needs Review") {
             sleep(2)
             snap(app, "09-needs-review")
         }
 
-        if tap(app.tabBars.buttons["Settings"]) {
+        if tab(app, "Settings") {
             sleep(2)
             snap(app, "10-settings")
             if tap(app.buttons["Storage"]) {
                 sleep(1)
                 snap(app, "11-storage")
                 back(app)
+                sleep(1)
             }
             if tap(app.buttons["Privacy"]) {
                 sleep(1)
                 snap(app, "12-privacy")
                 back(app)
-            }
-        }
-
-        if tap(app.tabBars.buttons["Search"]) {
-            sleep(1)
-            let field = app.searchFields.firstMatch
-            if field.waitForExistence(timeout: 3) {
-                field.tap()
-                field.typeText("tide")
                 sleep(1)
-                snap(app, "13-search")
             }
         }
 
-        if tap(app.tabBars.buttons["Library"]) {
+        if tab(app, "Library") {
             sleep(1)
+            scroll(app, up: false)
             if tap(app.buttons["Resume"]) {
                 sleep(3)
                 snap(app, "14-reader")
@@ -140,6 +156,23 @@ final class ScreenshotTests: XCTestCase {
                 snap(app, "17-spread")
                 XCUIDevice.shared.orientation = .portrait
                 sleep(2)
+                // Last page, then one more turn shows the end card.
+                if tap(app.buttons["Close reader"], timeout: 2) == false {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    tap(app.buttons["Close reader"], timeout: 2)
+                }
+                sleep(2)
+            }
+        }
+
+        if tab(app, "Search") {
+            sleep(1)
+            let field = app.searchFields.firstMatch
+            if field.waitForExistence(timeout: 3) {
+                field.tap()
+                field.typeText("tide")
+                sleep(1)
+                snap(app, "13-search")
             }
         }
     }

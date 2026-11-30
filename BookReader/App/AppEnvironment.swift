@@ -59,6 +59,8 @@ final class AppEnvironment {
             AppSettings.store = suite
         }
         settings = AppSettings()
+        // SwiftData doesn't create Application Support on a fresh install, it only logs that it's missing.
+        _ = AppPaths.support
         let config = ModelConfiguration(isStoredInMemoryOnly: Self.isDemo)
         do {
             container = try ModelContainer(for: Schema(AppSchema.models), configurations: [config])

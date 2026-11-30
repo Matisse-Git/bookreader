@@ -12,6 +12,7 @@ enum DemoLibrary {
         var owned: [Int]
         var total: Int?
         var read: Int
+        /// Volume being read and how far into it, in percent.
         var current: (Int, Int)?
         var status: ReadingStatus?
         var hue: CGFloat
@@ -20,14 +21,14 @@ enum DemoLibrary {
     }
 
     static let specs: [Spec] = [
-        Spec(title: "Tidebreaker", romaji: "Shiosai no Tsurugi", native: "潮騒の剣", owned: [1, 2, 3, 4, 5, 6, 7], total: 8, read: 4, current: (5, 111), status: .reading, hue: 0.58, lastRead: -2 * 3600),
+        Spec(title: "Tidebreaker", romaji: "Shiosai no Tsurugi", native: "潮騒の剣", owned: [1, 2, 3, 4, 5, 6, 7], total: 8, read: 4, current: (5, 58), status: .reading, hue: 0.58, lastRead: -2 * 3600),
         Spec(title: "Hollow Orbit", romaji: "Kūdō Kidō", native: "空洞軌道", owned: [1, 2, 3, 5, 6], total: 9, read: 2, current: (3, 70), status: .reading, hue: 0.72, lastRead: -26 * 3600),
         Spec(title: "Lantern Street", romaji: "Chōchin Dōri", native: "提灯通り", owned: [1, 2, 3], total: 3, read: 3, current: nil, status: .completed, hue: 0.08, lastRead: -50 * 3600),
         Spec(title: "Iron Garden", romaji: "Tetsu no Niwa", native: "鉄の庭", owned: [1, 2, 3, 4], total: 6, read: 1, current: (2, 40), status: .reading, hue: 0.33, lastRead: -6 * 24 * 3600),
         Spec(title: "Moonlit Bakery", romaji: "Tsukiyo no Panya", native: "月夜のパン屋", owned: [1, 2, 3, 4, 5, 6], total: 6, read: 3, current: nil, status: .paused, hue: 0.12, lastRead: -9 * 24 * 3600),
         Spec(title: "Kitsune Courier", romaji: "Kitsune Bin", native: "きつね便", owned: Array(1...10), total: 10, read: 10, current: nil, status: .completed, hue: 0.02, lastRead: -20 * 24 * 3600),
         Spec(title: "Snowfield Diary", romaji: "Setsugen Nikki", native: "雪原日記", owned: [1, 2], total: nil, read: 0, current: nil, status: .planning, hue: 0.55, lastRead: nil),
-        Spec(title: "Neon Ferry", romaji: nil, native: nil, owned: [12, 13], total: nil, read: 0, current: (12, 6), status: .reading, hue: 0.85, lastRead: -30 * 24 * 3600, strip: true),
+        Spec(title: "Neon Ferry", romaji: nil, native: nil, owned: [12, 13], total: nil, read: 0, current: (12, 50), status: .reading, hue: 0.85, lastRead: -30 * 24 * 3600, strip: true),
     ]
 
     static func seed(_ context: ModelContext, settings: AppSettings) {
@@ -79,7 +80,7 @@ enum DemoLibrary {
                     volume.finishedAt = Date().addingTimeInterval(-Double(n) * 24 * 3600)
                 }
                 if let (cv, page) = spec.current, cv == n {
-                    volume.currentPage = min(page, pages - 1)
+                    volume.currentPage = min(pages - 2, page * pages / 100)
                     volume.lastReadAt = series.lastReadAt
                 }
                 context.insert(volume)
