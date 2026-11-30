@@ -1,5 +1,6 @@
 """Copy screenshots exported by `xcresulttool export attachments` to readable file names."""
 import json
+import re
 import os
 import shutil
 import sys
@@ -13,8 +14,11 @@ for test in json.load(open(manifest)):
     for att in test.get("attachments", []):
         name = att.get("suggestedHumanReadableName") or att["exportedFileName"]
         base, ext = os.path.splitext(name)
+        # only the screenshots; failure attachments (debug descriptions) aren't needed here
+        if ext.lower() not in (".png", ".jpg", ".jpeg", ".heic"):
+            continue
         # suggested names look like "01-Library_0_<uuid>.png"; keep the part before the first "_0_"
-        base = base.split("_0_")[0]
+        base = re.sub(r'[^A-Za-z0-9._ -]', "_", base.split("_0_")[0])
         out = os.path.join(dst, base + (ext or ".png"))
         shutil.copy(os.path.join(src, att["exportedFileName"]), out)
         print(out)

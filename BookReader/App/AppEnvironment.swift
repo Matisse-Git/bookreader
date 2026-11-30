@@ -41,7 +41,7 @@ final class AppRouter {
 
 @MainActor
 final class AppEnvironment {
-    static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
+    nonisolated static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
 
     let container: ModelContainer
     let settings: AppSettings

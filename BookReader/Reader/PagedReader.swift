@@ -200,8 +200,10 @@ final class PageImageController: UIViewController, UIScrollViewDelegate {
     }
 
     private var maxPixel: CGFloat {
-        let screen = view.window?.windowScene?.screen ?? UIScreen.main
-        return max(screen.bounds.width, screen.bounds.height) * screen.scale
+        guard let screen = view.window?.windowScene?.screen else { return model.pageMaxPixel }
+        let pixels = max(screen.bounds.width, screen.bounds.height) * screen.scale
+        if model.pageMaxPixel != pixels { model.pageMaxPixel = pixels }
+        return pixels
     }
 
     private func loadImages() {

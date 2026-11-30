@@ -68,6 +68,8 @@ final class ReaderModel {
     var showGrid = false
     var showSettings = false
     var finishedThisSitting = false
+    /// Longest screen side in pixels, which pages are decoded at; set by the page view once it's on screen.
+    var pageMaxPixel: CGFloat = 2622
     private var pageSizes: [Int: CGSize] = [:]
 
     private var sessionStart = Date()
@@ -200,7 +202,7 @@ final class ReaderModel {
             volume.lastReadAt = Date()
             series?.lastReadAt = Date()
             if let s = series, s.readingStatus == nil || s.readingStatus == .planning { s.readingStatus = .reading }
-            let maxPixel = UIScreen.main.bounds.height * UIScreen.main.scale
+            let maxPixel = pageMaxPixel
             let around = (positions[safe: position + 1] ?? []) + (positions[safe: position + 2] ?? []) + (positions[safe: position - 1] ?? [])
             loader?.prefetch(around, maxPixel: maxPixel)
         }

@@ -167,9 +167,9 @@ final class ScreenshotTests: XCTestCase {
                 sleep(1)
                 snap(app, "18-end-card")
                 // Last page, then one more turn shows the end card.
-                if tap(app.buttons["Close reader"], timeout: 2) == false {
+                if tap(app.buttons["Close reader"].firstMatch, timeout: 2) == false {
                     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                    tap(app.buttons["Close reader"], timeout: 2)
+                    tap(app.buttons["Close reader"].firstMatch, timeout: 2)
                 }
                 sleep(2)
             }
