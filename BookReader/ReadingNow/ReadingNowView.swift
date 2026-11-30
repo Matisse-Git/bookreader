@@ -33,13 +33,15 @@ struct ReadingNowView: View {
             .sorted { ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast) }
         var items: [UpNext] = []
         for s in reading {
-            let read: Double = s.readableVolumes.filter(\.isFinished).compactMap(\.number).max() ?? 0
-            if let next = s.readableVolumes.first(where: { !$0.isFinished && $0.currentPage == 0 && ($0.number ?? 0) > read }) {
+            // The furthest volume finished or started; the one after it is up next, owned or not.
+            let started: Double = s.readableVolumes.filter { $0.isFinished || $0.currentPage > 0 }.compactMap(\.number).max() ?? 0
+            let nextNumber = Int(started) + 1
+            let next = s.readableVolumes.first { !$0.isFinished && $0.currentPage == 0 && ($0.number ?? 0) > started }
+            if s.missingNumbers.contains(nextNumber), (next?.number ?? .infinity) > Double(nextNumber) {
+                items.append(UpNext(series: s, missingNumber: nextNumber))
+            } else if let next {
                 items.append(UpNext(series: s, volume: next))
-                continue
             }
-            let nextNumber = Int(read) + 1
-            if s.missingNumbers.contains(nextNumber) { items.append(UpNext(series: s, missingNumber: nextNumber)) }
         }
         for s in visible where s.lastReadAt == nil && s.readingStatus == .planning {
             if let first = s.readableVolumes.first { items.append(UpNext(series: s, volume: first)) }

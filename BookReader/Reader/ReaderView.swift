@@ -37,9 +37,13 @@ struct ReaderView: View {
                 await m.load()
             }
         }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
+            OrientationLock.allowLandscape(true)
+        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            OrientationLock.allowLandscape(false)
             model?.endSession()
             if let s = volume.series { sync.push(s) }
         }

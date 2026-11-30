@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct BookReaderApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var env = AppEnvironment()
     @Environment(\.scenePhase) private var scenePhase
 

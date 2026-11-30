@@ -8,7 +8,8 @@ final class ScreenshotTests: XCTestCase {
     }
 
     private func snap(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        // The whole screen, so a rotated reader is captured the way it looks.
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -122,13 +123,15 @@ final class ScreenshotTests: XCTestCase {
         if tab(app, "Settings") {
             sleep(2)
             snap(app, "10-settings")
-            if tap(app.buttons["Storage"]) {
+            scroll(app)
+            scroll(app)
+            if tap(button(app, startingWith: "Storage")) {
                 sleep(1)
                 snap(app, "11-storage")
                 back(app)
                 sleep(1)
             }
-            if tap(app.buttons["Privacy"]) {
+            if tap(button(app, startingWith: "Privacy")) {
                 sleep(1)
                 snap(app, "12-privacy")
                 back(app)
@@ -156,6 +159,13 @@ final class ScreenshotTests: XCTestCase {
                 snap(app, "17-spread")
                 XCUIDevice.shared.orientation = .portrait
                 sleep(2)
+                // Right to left: the left edge turns forward. Turning past the last page shows the end card.
+                for _ in 0..<7 {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
+                    sleep(1)
+                }
+                sleep(1)
+                snap(app, "18-end-card")
                 // Last page, then one more turn shows the end card.
                 if tap(app.buttons["Close reader"], timeout: 2) == false {
                     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
