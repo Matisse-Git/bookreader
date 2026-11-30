@@ -75,7 +75,7 @@ final class ReaderModel {
     private var sessionStart = Date()
     private var pagesSeen: Set<Int> = []
 
-    weak var pagedController: PagedReaderController?
+    @ObservationIgnored weak var pagedController: PagedReaderController?
 
     init(volume: Volume, settings: AppSettings, router: AppRouter, sync: SyncService, account: AniListAccount, context: ModelContext) {
         self.volume = volume

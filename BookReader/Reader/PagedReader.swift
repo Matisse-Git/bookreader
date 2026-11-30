@@ -65,10 +65,30 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     /// Deferred, because a page-curl controller puts back its own pages while it rotates.
     func reload() {
         guard isViewLoaded else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pageVC.setViewControllers([self.makePage(self.model.positionIndex)], direction: .forward, animated: false)
+        DispatchQueue.main.async { [weak self] in self?.showCurrentIfStale() }
+    }
+
+    /// Replaces the visible screen when it doesn't hold the pages of the current position.
+    private func showCurrentIfStale() {
+        let index = model.positionIndex
+        let expected: [Int]? = model.positions[safe: index].map { model.isRTL ? $0.reversed() : $0 }
+        let shown = pageVC.viewControllers?.first
+        let stale: Bool
+        if let page = shown as? PageImageController {
+            stale = page.pages != expected
+        } else if let host = shown as? PositionedHost {
+            stale = host.position != index
+        } else {
+            stale = true
         }
+        if stale {
+            pageVC.setViewControllers([makePage(index)], direction: .forward, animated: false)
+        }
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.showCurrentIfStale() }
     }
 
     /// Page curl asks this on rotation. One controller per screen (a spread is one controller),
