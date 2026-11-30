@@ -83,6 +83,7 @@ enum DemoLibrary {
                     volume.currentPage = min(pages - 2, page * pages / 100)
                     volume.lastReadAt = series.lastReadAt
                 }
+                volume.fileSize = folder.allocatedSize
                 context.insert(volume)
                 volume.series = series
                 try? cover(title: spec.title, volume: n, hue: spec.hue).jpegData(compressionQuality: 0.85)?.write(to: volume.thumbnailURL)

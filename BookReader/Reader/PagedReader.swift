@@ -61,9 +61,22 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         pageVC.setViewControllers([makePage(model.positionIndex)], direction: .forward, animated: false)
     }
 
+    /// Shows the current position again, after pages were regrouped (portrait ↔ spreads).
+    /// Deferred, because a page-curl controller puts back its own pages while it rotates.
     func reload() {
         guard isViewLoaded else { return }
-        pageVC.setViewControllers([makePage(model.positionIndex)], direction: .forward, animated: false)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pageVC.setViewControllers([self.makePage(self.model.positionIndex)], direction: .forward, animated: false)
+        }
+    }
+
+    /// Page curl asks this on rotation. One controller per screen (a spread is one controller),
+    /// so the spine stays at the edge and the current screen is set again for the new grouping.
+    func pageViewController(_ pvc: UIPageViewController, spineLocationFor orientation: UIInterfaceOrientation) -> UIPageViewController.SpineLocation {
+        pvc.setViewControllers([makePage(model.positionIndex)], direction: .forward, animated: false)
+        pvc.isDoubleSided = false
+        return .min
     }
 
     func go(to position: Int, animated: Bool) {

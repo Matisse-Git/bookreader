@@ -28,7 +28,6 @@ struct ReaderView: View {
                 }
             }
         }
-        .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .task {
             if model == nil {
@@ -77,8 +76,8 @@ private struct ReaderContent: View {
                         .ignoresSafeArea()
                 }
                 ReaderControls(model: model)
-                    .opacity(model.controlsVisible ? 1 : 0)
-                    .allowsHitTesting(model.controlsVisible)
+                    .opacity(model.controlsVisible && !model.atEnd ? 1 : 0)
+                    .allowsHitTesting(model.controlsVisible && !model.atEnd)
             } else {
                 ProgressView().tint(.white)
             }
