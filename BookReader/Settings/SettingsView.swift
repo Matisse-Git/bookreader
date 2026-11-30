@@ -1,0 +1,307 @@
+import SwiftData
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(MetadataService.self) private var metadata
+    @Environment(ImportManager.self) private var importer
+    @Environment(AniListAccount.self) private var account
+    @Query(sort: \HomeServer.addedAt) private var servers: [HomeServer]
+    @State private var pickingFolder = false
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section("Library") {
+                Picker("Title Language", selection: $settings.titleLanguage) {
+                    ForEach(TitleLanguage.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle("Romaji Subtitle", isOn: $settings.showRomajiSubtitle)
+                Button {
+                    pickingFolder = true
+                } label: {
+                    LabeledContent("Watched Folder", value: settings.watchedFolderName ?? "None")
+                }
+                .foregroundStyle(.primary)
+                .contextMenu {
+                    if settings.watchedFolderBookmark != nil {
+                        Button("Stop Watching", role: .destructive) {
+                            settings.watchedFolderBookmark = nil
+                            settings.watchedFolderName = nil
+                        }
+                    }
+                }
+                VStack(alignment: .leading) {
+                    LabeledContent("Auto-match Above", value: "\(Int(settings.autoMatchThreshold * 100))%")
+                    Slider(value: $settings.autoMatchThreshold, in: 0.6...0.98, step: 0.01)
+                }
+            }
+
+            Section {
+                NavigationLink {
+                    AniListSettingsView()
+                } label: {
+                    SettingsIconRow(letter: "A", color: Color(red: 0.01, green: 0.66, blue: 0.98),
+                                    title: account.isConnected ? (account.viewer?.name ?? "AniList Account") : "Connect AniList Account",
+                                    detail: account.isConnected ? "Syncing reading progress" : "Sync volumes read, status and score")
+                }
+                Toggle(isOn: $settings.mangaDexCovers) {
+                    SettingsIconRow(letter: "M", color: Color(red: 1, green: 0.4, blue: 0.25),
+                                    title: "Volume Covers from MangaDex", detail: "Covers and volumes out so far")
+                }
+                .accessibilityLabel("Volume covers from MangaDex")
+                Button {
+                    Task { await metadata.refreshAll() }
+                } label: {
+                    HStack {
+                        Text("Refresh All Metadata")
+                        Spacer()
+                        if metadata.isRefreshing { ProgressView() } else {
+                            Text(settings.metadataUpdatedAt.map { "Updated \($0.relativeShort.lowercased())" } ?? "").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("Metadata")
+            } footer: {
+                Text("Only series titles are sent to AniList and MangaDex. Your files never leave this iPhone.")
+            }
+
+            Section("Reader defaults") {
+                Picker("Reading Direction", selection: $settings.readingDirection) {
+                    ForEach(ReadingDirection.allCases) { Text($0.label).tag($0) }
+                }
+                Picker("Page Turn", selection: $settings.pageTurn) {
+                    ForEach(PageTurnStyle.allCases) { Text($0.label).tag($0) }
+                }
+                HStack {
+                    Text("Background")
+                    Spacer()
+                    BackgroundSwatches(selection: $settings.readerBackground)
+                }
+                Toggle("Keep Screen Awake", isOn: $settings.keepScreenAwake)
+                Toggle("Look Up Text on Pages", isOn: $settings.liveTextLookUp)
+            }
+
+            Section {
+                NavigationLink {
+                    ServersView()
+                } label: {
+                    LabeledContent("Home Servers", value: servers.isEmpty ? "None" : "\(servers.count)")
+                }
+                NavigationLink("Storage") { StorageView() }
+                NavigationLink("Privacy") { PrivacyView() }
+            }
+
+            Section {
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+            } footer: {
+                Text("Metadata from AniList and MangaDex.")
+            }
+        }
+        .navigationTitle("Settings")
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { importer.setWatchedFolder(url) }
+        }
+    }
+}
+
+struct SettingsIconRow: View {
+    var letter: String
+    var color: Color
+    var title: String
+    var detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(letter)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Black, Charcoal, Paper, Sepia.
+struct BackgroundSwatches: View {
+    @Binding var selection: ReaderBackground
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(ReaderBackground.allCases) { bg in
+                Button {
+                    selection = bg
+                } label: {
+                    Circle()
+                        .fill(Theme.readerBackground(bg))
+                        .frame(width: 26, height: 26)
+                        .overlay(Circle().strokeBorder(.primary.opacity(0.2), lineWidth: 0.5))
+                        .overlay(Circle().strokeBorder(Theme.accent, lineWidth: selection == bg ? 2.5 : 0).padding(-4))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(bg.label)
+                .accessibilityAddTraits(selection == bg ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reader background")
+    }
+}
+
+// MARK: - Storage
+
+struct StorageView: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(ImportManager.self) private var importer
+    @Query private var allSeries: [Series]
+    @State private var volumesSize: Int64 = 0
+    @State private var coversSize: Int64 = 0
+    @State private var cacheSize: Int64 = 0
+    @State private var freeSpace: Int64 = 0
+    @State private var sizes: [UUID: Int64] = [:]
+
+    private var total: Int64 { volumesSize + coversSize + cacheSize }
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(bytes(total)).font(.largeTitle.weight(.bold))
+                    Text("on this iPhone · \(bytes(freeSpace)) free").font(.subheadline).foregroundStyle(.secondary)
+                    GeometryReader { geo in
+                        let t = max(Double(total), 1)
+                        HStack(spacing: 2) {
+                            Rectangle().fill(Theme.accent).frame(width: geo.size.width * Double(volumesSize) / t)
+                            Rectangle().fill(Color.orange).frame(width: geo.size.width * Double(coversSize) / t)
+                            Rectangle().fill(Color.gray).frame(width: max(2, geo.size.width * Double(cacheSize) / t))
+                        }
+                        .clipShape(Capsule())
+                    }
+                    .frame(height: 10)
+                    .accessibilityLabel("Storage: \(bytes(volumesSize)) volumes, \(bytes(coversSize)) covers, \(bytes(cacheSize)) cache")
+                    VStack(alignment: .leading, spacing: 4) {
+                        legend(Theme.accent, "Volumes · \(bytes(volumesSize))")
+                        legend(.orange, "Covers & thumbnails · \(bytes(coversSize))")
+                        legend(.gray, "Cache · \(bytes(cacheSize))")
+                    }
+                }
+                .padding(.vertical, 6)
+                Button("Clear Cache") {
+                    try? FileManager.default.removeItem(at: AppPaths.remoteImages)
+                    URLCache.shared.removeAllCachedResponses()
+                    Task { await ImageStore.shared.clearMemory(); measure() }
+                }
+            }
+            Section {
+                Toggle(isOn: $settings.removeFinishedAfter30Days) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Remove Finished Volumes")
+                        Text("After 30 days. Progress and the series stay.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityLabel("Remove Finished Volumes")
+            } header: {
+                Text("Automatic")
+            }
+            Section("By series") {
+                ForEach(allSeries.filter { (sizes[$0.id] ?? 0) > 0 }.sorted { (sizes[$0.id] ?? 0) > (sizes[$1.id] ?? 0) }) { s in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.title(settings.titleLanguage)).font(.subheadline.weight(.semibold))
+                            Text("\(s.volumes.count) volume\(s.volumes.count == 1 ? "" : "s") · \(s.isFinishedReading ? "all read" : "reading")")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(bytes(sizes[s.id] ?? 0)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                        Menu {
+                            Button("Remove Finished Volumes", role: .destructive) {
+                                importer.removeFiles(of: s, onlyFinished: true)
+                                measure()
+                            }
+                            Button("Remove All Volumes", role: .destructive) {
+                                importer.removeFiles(of: s, onlyFinished: false)
+                                measure()
+                            }
+                        } label: {
+                            Text("Remove").font(.subheadline.weight(.semibold))
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Storage")
+        .task { measure() }
+    }
+
+    private func legend(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(text).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func measure() {
+        var bySeries: [UUID: Int64] = [:]
+        var volumes: Int64 = 0
+        for s in allSeries {
+            let size = s.volumes.reduce(Int64(0)) { $0 + $1.fileSize }
+            bySeries[s.id] = size
+            volumes += size
+        }
+        sizes = bySeries
+        volumesSize = volumes
+        coversSize = AppPaths.thumbnails.allocatedSize
+        cacheSize = AppPaths.remoteImages.allocatedSize
+        let values = try? AppPaths.documents.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        freeSpace = values?.volumeAvailableCapacityForImportantUsage ?? 0
+    }
+
+    private func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+}
+
+// MARK: - Privacy
+
+struct PrivacyView: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(AppLock.self) private var lock
+
+    var body: some View {
+        @Bindable var settings = settings
+        List {
+            Section {
+                Picker("18+ Series", selection: $settings.adultMode) {
+                    ForEach(AdultContentMode.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Toggle("Require Face ID to Open", isOn: $settings.adultRequiresFaceID)
+                Toggle("Hide from Spotlight", isOn: $settings.hideAdultFromSpotlight)
+            } header: {
+                Text("18+ series")
+            } footer: {
+                Text("AniList marks some series as 18+. Mark any other series from its long-press menu.")
+            }
+            Section("Whole app") {
+                Toggle("Require Face ID to Open the App", isOn: Binding(
+                    get: { settings.appRequiresFaceID },
+                    set: { newValue in
+                        Task {
+                            if await lock.authenticate(newValue ? "Turn on Face ID for BookReader" : "Turn off Face ID for BookReader") {
+                                settings.appRequiresFaceID = newValue
+                            }
+                        }
+                    }
+                ))
+            }
+        }
+        .navigationTitle("Privacy")
+    }
+}

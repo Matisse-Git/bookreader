@@ -1,0 +1,131 @@
+name: BookReader
+options:
+  bundleIdPrefix: io.github.matisse-git
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    LOCALIZATION_PREFERS_STRING_CATALOGS: "YES"
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: "0.9.19"
+targets:
+  BookReader:
+    type: application
+    platform: iOS
+    sources:
+      - path: BookReader
+    dependencies:
+      - package: ZIPFoundation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.matisse-git.bookreader
+        PRODUCT_NAME: BookReader
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ANILIST_CLIENT_ID: ""
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+    info:
+      path: BookReader/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: BookReader
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: false
+        UISupportsDocumentBrowser: false
+        NSFaceIDUsageDescription: BookReader uses Face ID to keep 18+ series and the app private.
+        AniListClientID: $(ANILIST_CLIENT_ID)
+        NSUserActivityTypes:
+          - io.github.matisse-git.bookreader.continue
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.matisse-git.bookreader
+            CFBundleURLSchemes:
+              - bookreader
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Comic Book Archive
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.zip-archive
+              - com.pkware.zip-archive
+              - io.github.matisse-git.bookreader.cbz
+          - CFBundleTypeName: PDF Document
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
+          - CFBundleTypeName: EPUB Book
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.idpf.epub-container
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: io.github.matisse-git.bookreader.cbz
+            UTTypeDescription: Comic Book Archive
+            UTTypeConformsTo:
+              - public.zip-archive
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - cbz
+              public.mime-type:
+                - application/vnd.comicbook+zip
+  BookReaderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: BookReaderTests
+    dependencies:
+      - target: BookReader
+      - package: ZIPFoundation
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/BookReader.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/BookReader
+  BookReaderUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: BookReaderUITests
+    dependencies:
+      - target: BookReader
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: BookReader
+schemes:
+  BookReader:
+    build:
+      targets:
+        BookReader: all
+        BookReaderTests: [test]
+        BookReaderUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - BookReaderTests
+        - BookReaderUITests
+    archive:
+      config: Release

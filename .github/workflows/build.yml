@@ -1,0 +1,84 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_26.6.app && xcodebuild -version
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Resolve packages
+        run: xcodebuild -resolvePackageDependencies -project BookReader.xcodeproj -scheme BookReader
+
+      - name: Build the IPA (unsigned)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild archive \
+            -project BookReader.xcodeproj -scheme BookReader -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/BookReader.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ANILIST_CLIENT_ID="${{ vars.ANILIST_CLIENT_ID }}" 2>&1 | tee build/archive.log | xcbeautify --renderer github-actions
+          mkdir -p build/Payload
+          cp -R build/BookReader.xcarchive/Products/Applications/BookReader.app build/Payload/
+          (cd build && zip -qry BookReader.ipa Payload)
+          ls -lh build/BookReader.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BookReader-ipa
+          path: build/BookReader.ipa
+          if-no-files-found: error
+
+      - name: Run tests and take screenshots
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project BookReader.xcodeproj -scheme BookReader -destination "$DESTINATION" \
+            -resultBundlePath build/Tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | xcbeautify --renderer github-actions
+
+      - name: Export screenshots
+        if: always()
+        run: |
+          if [ -d build/Tests.xcresult ]; then
+            mkdir -p build/raw build/screenshots
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/raw || true
+            python3 .github/scripts/name_screenshots.py build/raw build/screenshots || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: ignore
+
+      - name: Publish a release for version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" build/BookReader.ipa --title "BookReader ${GITHUB_REF_NAME}" --generate-notes
