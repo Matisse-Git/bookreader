@@ -33,6 +33,11 @@ struct FirstRunView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Eyebrow(text: "Other ways to add").padding(.leading, 16)
                     VStack(spacing: 0) {
+                        WayRow(icon: "server.rack", color: Theme.accent, title: "Stream from Your PC",
+                               detail: "Pair with BookReader Server to read your whole collection without copying it") {
+                            router.showConnectServer = true
+                        }
+                        Divider().padding(.leading, 58)
                         WayRow(icon: "icloud", color: .blue, title: settings.watchedFolderName.map { "Watching \($0)" } ?? "Watch a Folder",
                                detail: "New files in iCloud Drive or another folder appear on their own") {
                             pickingFolder = true

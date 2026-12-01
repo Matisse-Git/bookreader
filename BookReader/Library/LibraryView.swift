@@ -202,6 +202,9 @@ struct LibraryView: View {
                 if !isServer {
                     Button("Show in Files", systemImage: "folder") { LibraryActions.showInFiles() }
                 }
+                if !home.isPaired {
+                    Button("Add Home Server…", systemImage: "server.rack") { router.showConnectServer = true }
+                }
             } label: {
                 Label("More", systemImage: "ellipsis")
             }

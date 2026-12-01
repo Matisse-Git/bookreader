@@ -65,13 +65,17 @@ final class HomeServerService {
         self.container = container
         self.settings = settings
         self.router = router
+        loadServer()
     }
 
     // MARK: - The paired server
 
-    var server: HomeServer? {
+    /// The paired server (one at a time).
+    private(set) var server: HomeServer?
+
+    private func loadServer() {
         let all = (try? context.fetch(FetchDescriptor<HomeServer>(sortBy: [SortDescriptor(\.addedAt)]))) ?? []
-        return all.first { $0.kind == .bookreader }
+        server = all.first { $0.kind == .bookreader }
     }
 
     var isPaired: Bool { server != nil }
@@ -108,6 +112,7 @@ final class HomeServerService {
                 s.lastAddress = base.absoluteString
                 context.insert(s)
                 try? context.save()
+                server = s
                 Keychain.set(reply.key, for: Self.keyName(s))
                 ClientBox.shared.client = client
                 connection = .online(viaTailscale: isTailscale(base))
@@ -159,6 +164,7 @@ final class HomeServerService {
         Keychain.set(nil, for: Self.keyName(s))
         context.delete(s)
         try? context.save()
+        server = nil
         ClientBox.shared.client = nil
         RemoteCovers.update(nil)
         connection = .none
