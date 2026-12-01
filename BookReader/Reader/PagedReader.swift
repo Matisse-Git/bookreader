@@ -54,9 +54,9 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     private var isBook: Bool { style == .curl }
 
-    /// With the spine on the right, a forward turn lifts the left edge and folds it to the right,
-    /// which is how a right-to-left book turns, so the order isn't reversed.
-    static let rightSpineTurnsForward = true
+    /// With the spine on the right, UIKit still treats lifting the left edge as going back
+    /// ("before"), so right-to-left reading reverses the order here too (checked on device).
+    static let rightSpineTurnsForward = false
 
     init(model: ReaderModel, style: PageTurnStyle) {
         self.model = model
