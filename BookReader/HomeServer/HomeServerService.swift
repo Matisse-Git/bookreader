@@ -566,6 +566,9 @@ final class HomeServerService {
     /// Called after progress or status changes; sends them shortly after (or when back online).
     func changed(_ series: Series) {
         guard series.isRemote else { return }
+        if series.syncedState != Self.stateKey(series) {
+            series.stateUpdatedAt = Date()
+        }
         scheduleFlush(after: 1)
     }
 

@@ -157,7 +157,16 @@ struct ReaderControls: View {
                     .transition(.opacity)
             }
 
-            if !model.isStrip {
+            if model.isStrip {
+                // Long strips scroll on their own (no scrubber), but Reading Settings must stay reachable
+                // so Long Strip can be turned off again.
+                HStack {
+                    Spacer()
+                    settingsButton
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            } else {
                 HStack(spacing: 10) {
                     Button {
                         model.showGrid = true
@@ -191,13 +200,7 @@ struct ReaderControls: View {
                     .padding(.bottom, 13)
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
 
-                    Button {
-                        model.showSettings = true
-                    } label: {
-                        Image(systemName: "textformat.size").font(.system(size: 18, weight: .medium)).frame(width: 50, height: 50)
-                    }
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .accessibilityLabel("Reading settings")
+                    settingsButton
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -205,6 +208,16 @@ struct ReaderControls: View {
         }
         .foregroundStyle(.white)
         .animation(.easeOut(duration: 0.15), value: scrubValue != nil)
+    }
+
+    private var settingsButton: some View {
+        Button {
+            model.showSettings = true
+        } label: {
+            Image(systemName: "textformat.size").font(.system(size: 18, weight: .medium)).frame(width: 50, height: 50)
+        }
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel("Reading settings")
     }
 
     private var progress: Double {

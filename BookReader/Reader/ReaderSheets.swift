@@ -190,7 +190,12 @@ struct ReaderSettingsSheet: View {
                 Section {
                     Toggle("Long Strip (Webtoon)", isOn: Binding(
                         get: { model.series?.isStrip ?? false },
-                        set: { model.series?.isStrip = $0; try? model.context.save() }
+                        set: { value in
+                            guard let series = model.series else { return }
+                            series.isStrip = value
+                            try? model.context.save()
+                            model.home?.changed(series)
+                        }
                     ))
                 } footer: {
                     Text("Long strips scroll top to bottom at full width. BookReader turns this on by itself for very tall pages.")
