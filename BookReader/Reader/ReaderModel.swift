@@ -55,6 +55,7 @@ final class ReaderModel {
     let sync: SyncService
     let account: AniListAccount
     let context: ModelContext
+    let home: HomeServerService?
 
     var loader: PageLoader?
     var loadError: String?
@@ -74,12 +75,15 @@ final class ReaderModel {
     /// Width ÷ height of a typical page. The page curl's leaf is cut to this shape.
     var pageAspect: CGFloat = 0.7
 
+    @ObservationIgnored private var remoteBook: RemoteBook?
     private var sessionStart = Date()
     private var pagesSeen: Set<Int> = []
 
     @ObservationIgnored weak var pagedController: PagedReaderController?
 
-    init(volume: Volume, settings: AppSettings, router: AppRouter, sync: SyncService, account: AniListAccount, context: ModelContext) {
+    init(volume: Volume, settings: AppSettings, router: AppRouter, sync: SyncService, account: AniListAccount, context: ModelContext,
+         home: HomeServerService? = nil) {
+        self.home = home
         self.volume = volume
         self.settings = settings
         self.router = router
@@ -124,7 +128,23 @@ final class ReaderModel {
         let url = volume.fileURL
         let kind = volume.bookKind
         do {
+            var remote: RemoteBook?
+            if volume.isRemote {
+                guard let home else { throw BookError.unreadable }
+                // Start where you left off on any device.
+                await home.prepareToRead(volume)
+                remote = try home.book(for: volume)
+            }
+            let start = min(volume.currentPage, max(0, volume.pageCount - 1))
+            let streamed = remote
             let (source, sample) = try await Task.detached(priority: .userInitiated) { () -> (BookSource, CGSize?) in
+                if let remote = streamed {
+                    // The page you're on first; it also gives the page shape.
+                    guard remote.data(at: start) != nil else {
+                        throw BookError.unsupported("This volume couldn’t be loaded from the server. Check that the PC is on.")
+                    }
+                    return (remote, remote.pixelSize(at: start))
+                }
                 let source = try BookOpener.open(url, kind: kind)
                 // Page 2 rather than the cover, which is sometimes a different shape.
                 return (source, source.pixelSize(at: min(1, max(0, source.pageCount - 1))))
@@ -137,6 +157,13 @@ final class ReaderModel {
             rebuildPositions(keepingPage: min(volume.currentPage, max(0, pageCount - 1)))
             sessionStart = Date()
             pagesSeen = [currentPage]
+            if let remote {
+                remoteBook = remote
+                // The rest of the volume loads in the background; spreads are measured again once it's here.
+                remote.prefetchAll(from: currentPage) { [weak self] in
+                    Task { @MainActor in await self?.measurePages() }
+                }
+            }
             Task { await measurePages() }
         } catch {
             loadError = (error as? LocalizedError)?.errorDescription ?? "This volume can’t be opened."
@@ -159,7 +186,12 @@ final class ReaderModel {
         let count = pageCount
         let sizes = await Task.detached(priority: .utility) { () -> [Int: CGSize] in
             var out: [Int: CGSize] = [:]
-            for i in 0..<count { if let s = loader.source.pixelSize(at: i) { out[i] = s } }
+            let remote = loader.source as? RemoteBook
+            for i in 0..<count {
+                // Streamed pages are measured once they've arrived, not fetched just for this.
+                if let remote, !remote.hasPage(i) { continue }
+                if let s = loader.source.pixelSize(at: i) { out[i] = s }
+            }
             return out
         }.value
         pageSizes = sizes
@@ -207,6 +239,7 @@ final class ReaderModel {
         } else {
             for p in positions[position] { pagesSeen.insert(p) }
             volume.currentPage = currentPage
+            home?.pageChanged(volume)
             volume.lastReadAt = Date()
             series?.lastReadAt = Date()
             if let s = series, s.readingStatus == nil || s.readingStatus == .planning { s.readingStatus = .reading }
@@ -243,6 +276,7 @@ final class ReaderModel {
             volume.bookmarks.sort()
         }
         try? context.save()
+        if let s = series { home?.changed(s) }
     }
 
     func finishVolume() {
@@ -253,6 +287,7 @@ final class ReaderModel {
             volume.isFinished = true
             volume.finishedAt = Date()
         }
+        home?.pageChanged(volume)
         if let s = series {
             LibraryActions.updateStatusAfterProgress(s)
             try? context.save()
@@ -264,6 +299,7 @@ final class ReaderModel {
     func undoFinish() {
         volume.isFinished = false
         volume.finishedAt = nil
+        home?.pageChanged(volume)
         finishedThisSitting = false
         if let s = series {
             if s.readingStatus == .completed { s.readingStatus = .reading }
@@ -291,8 +327,14 @@ final class ReaderModel {
         volume.sittings += 1
         context.insert(ReadingSession(start: sessionStart, seconds: seconds, pages: pagesSeen.count, seriesID: series?.id, volumeID: volume.id))
         try? context.save()
+        if let s = series { home?.changed(s) }
         sessionStart = Date()
         pagesSeen = [currentPage]
+    }
+
+    /// The reader closed: stop loading pages nobody will look at.
+    func close() {
+        remoteBook?.cancel()
     }
 }
 

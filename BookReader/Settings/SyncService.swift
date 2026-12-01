@@ -30,6 +30,8 @@ final class SyncService {
     private var context: ModelContext { container.mainContext }
     /// Last values sent per AniList id, to describe changes ("Volumes read 4 → 5").
     private var lastPushed: [Int: Int] = [:]
+    /// Series on the Home Server go there instead; the server keeps AniList up to date for them.
+    @ObservationIgnored weak var homeServer: HomeServerService?
 
     init(container: ModelContainer, settings: AppSettings, account: AniListAccount) {
         self.container = container
@@ -39,6 +41,10 @@ final class SyncService {
 
     /// Sends one series' progress after it changes.
     func push(_ series: Series) {
+        if series.isRemote {
+            homeServer?.changed(series)
+            return
+        }
         guard let token = account.token, let mediaID = series.anilistID else { return }
         let read = series.readCount
         let status = settings.syncStatus ? (series.readingStatus?.aniList) : nil
@@ -84,7 +90,7 @@ final class SyncService {
         do {
             let entries = try await AniListClient.shared.listEntries(userID: userID, token: token)
             let all = (try? context.fetch(FetchDescriptor<Series>())) ?? []
-            for series in all {
+            for series in all where !series.isRemote {
                 guard let id = series.anilistID else { continue }
                 let local = series.readCount
                 guard let remote = entries[id] else {

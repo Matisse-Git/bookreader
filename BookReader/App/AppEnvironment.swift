@@ -3,6 +3,12 @@ import Observation
 import SwiftData
 import SwiftUI
 
+/// Files picked with "+" in the Home Server library, waiting for a destination.
+struct UploadBatch: Identifiable {
+    let id = UUID()
+    var urls: [URL]
+}
+
 enum AppTab: Hashable {
     case library, readingNow, review, settings, search
 }
@@ -22,6 +28,13 @@ final class AppRouter {
     var editSeries: Series?
     var collectSeries: Series?
     var showImporter = false
+    /// A pairing QR code was scanned with the Camera app (bookreader://pair?…).
+    var pairLink: PairLink?
+    var showConnectServer = false
+    var showUploadOffer = false
+    /// The next file pick ("+") uploads to the Home Server instead of importing here.
+    var importToServer = false
+    var uploadBatch: UploadBatch?
 
     func open(_ volume: Volume) {
         guard volume.problem == nil else { return }
@@ -50,6 +63,7 @@ final class AppEnvironment {
     let importer: ImportManager
     let account: AniListAccount
     let sync: SyncService
+    let home: HomeServerService
     let lock = AppLock()
 
     init() {
@@ -75,6 +89,11 @@ final class AppEnvironment {
         importer = ImportManager(container: container, metadata: metadata, settings: settings)
         account = AniListAccount()
         sync = SyncService(container: container, settings: settings, account: account)
+        home = HomeServerService(container: container, settings: settings, router: router)
+        sync.homeServer = home
+        metadata.homeServer = home
+        home.metadata = metadata
+        account.onTokenChange = { [weak home] token in home?.handOverAniList(token: token) }
         lock.isLocked = settings.appRequiresFaceID && !Self.isDemo
         if Self.isDemo {
             DemoLibrary.seed(container.mainContext, settings: settings)
@@ -88,6 +107,9 @@ final class AppEnvironment {
         } else if url.scheme == "bookreader" {
             if url.host == "anilist" {
                 account.handleRedirect(url)
+            } else if url.host == "pair", let link = PairLink(url: url) {
+                router.pairLink = link
+                router.showConnectServer = true
             }
         }
     }
@@ -97,9 +119,15 @@ final class AppEnvironment {
         importer.scanDocuments()
         importer.scanWatchedFolder()
         importer.cleanUpFinished()
+        home.appBecameActive()
         Task {
             await metadata.retryPending()
             await sync.syncIfNeeded()
         }
+    }
+
+    func appWentToBackground() {
+        guard !Self.isDemo else { return }
+        home.appWentToBackground()
     }
 }

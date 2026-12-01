@@ -12,7 +12,11 @@ struct AppShell: View {
 
     var body: some View {
         ZStack {
-            PhoneShell()
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                ColumnShell()
+            } else {
+                PhoneShell()
+            }
             if lock.isLocked {
                 LockedView()
                     .transition(.opacity)
@@ -30,7 +34,6 @@ struct PhoneShell: View {
 
     var body: some View {
         @Bindable var router = router
-        @Bindable var importer = importer
         TabView(selection: $router.tab) {
             Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
                 NavigationStack(path: $router.libraryPath) {
@@ -63,6 +66,19 @@ struct PhoneShell: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .appSheets()
+    }
+}
+
+/// Banners, the reader and every sheet, shared by the iPhone and iPad shells.
+struct AppSheets: ViewModifier {
+    @Environment(AppRouter.self) private var router
+    @Environment(ImportManager.self) private var importer
+
+    func body(content: Content) -> some View {
+        @Bindable var router = router
+        @Bindable var importer = importer
+        content
         .overlay(alignment: .top) {
             if let banner = importer.banner {
                 AddedBanner(banner: banner)
@@ -86,10 +102,30 @@ struct PhoneShell: View {
         .sheet(item: $router.collectSeries) { series in
             CollectionSheet(series: series)
         }
+        .sheet(isPresented: $router.showConnectServer, onDismiss: { router.pairLink = nil }) {
+            ConnectServerView(link: router.pairLink)
+        }
+        .sheet(isPresented: $router.showUploadOffer) {
+            UploadOfferSheet()
+        }
+        .sheet(item: $router.uploadBatch) { batch in
+            UploadDestinationSheet(files: batch.urls)
+        }
         .fileImporter(isPresented: $router.showImporter, allowedContentTypes: ImportTypes.all, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { importer.importPicked(urls) }
+            let toServer = router.importToServer
+            router.importToServer = false
+            guard case .success(let urls) = result, !urls.isEmpty else { return }
+            if toServer {
+                router.uploadBatch = UploadBatch(urls: urls)
+            } else {
+                importer.importPicked(urls)
+            }
         }
     }
+}
+
+extension View {
+    func appSheets() -> some View { modifier(AppSheets()) }
 }
 
 extension View {

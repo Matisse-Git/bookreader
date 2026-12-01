@@ -92,6 +92,18 @@ final class Series {
     /// "strip" for webtoons, nil for paged.
     var readingModeRaw: String?
 
+    // Home Server: set when this series lives on a BookReader Server and streams from it.
+    /// The paired `HomeServer.id`.
+    var serverID: UUID?
+    /// The series id on the server.
+    var remoteID: Int?
+    var isMagazine: Bool = false
+    /// Status, score and mode last sent to or read from the server, to spot local changes.
+    var syncedState: String?
+    var stateUpdatedAt: Date?
+    /// The server library it's in.
+    var remoteLibraryID: Int?
+
     @Relationship(deleteRule: .cascade, inverse: \Volume.series) var volumes: [Volume] = []
     @Relationship(inverse: \LibraryCollection.series) var collections: [LibraryCollection] = []
 
@@ -118,6 +130,8 @@ final class Series {
     }
 
     var isAdultContent: Bool { isAdult || markedAdult }
+
+    var isRemote: Bool { serverID != nil }
 
     func title(_ language: TitleLanguage) -> String {
         switch language {
@@ -155,9 +169,9 @@ final class Series {
         Set(volumes.compactMap { v in v.kind == .volume ? v.number.map { Int($0) } : nil })
     }
 
-    /// Volume numbers that exist (per AniList / MangaDex) but aren't in the library.
+    /// Volume numbers that exist (per AniList / MangaDex) but aren't in the library. Magazines never miss any.
     var missingNumbers: [Int] {
-        guard let total = totalVolumes, total > 0, total < 500 else { return [] }
+        guard !isMagazine, let total = totalVolumes, total > 0, total < 500 else { return [] }
         let owned = ownedNumbers
         return (1...total).filter { !owned.contains($0) }
     }
@@ -216,6 +230,24 @@ final class Volume {
     var sittings: Int = 0
     var isWide: Bool = false
 
+    // Home Server
+    var serverID: UUID?
+    /// The volume id on the server; pages stream from /api/v1/volumes/<id>/pages/<n>.
+    var remoteID: Int?
+    /// Changes when the file on the PC changes, so cached pages are thrown away.
+    var remoteVersion: Int = 0
+    var issueYear: Int?
+    var issueNumber: Int?
+    /// The page and finished state the server last knew about; -1 when never synced.
+    var syncedPage: Int = -1
+    var syncedFinished: Bool = false
+    var progressUpdatedAt: Date?
+    /// The device that last moved the page, when it wasn't this one ("iPad").
+    var progressDevice: String?
+    var syncedBookmarks: [Int] = []
+    /// Every page is saved on this device for reading without the server.
+    var isDownloaded: Bool = false
+
     init(fileName: String, relativePath: String, kind: BookKind) {
         self.id = UUID()
         self.fileName = fileName
@@ -237,6 +269,7 @@ final class Volume {
     }
 
     var fileURL: URL { AppPaths.url(forRelativePath: relativePath) }
+    var isRemote: Bool { remoteID != nil }
     var thumbnailURL: URL { AppPaths.thumbnail(for: id) }
 
     var progress: Double {
@@ -247,8 +280,11 @@ final class Volume {
 
     var isUnread: Bool { !isFinished && currentPage == 0 }
 
-    /// "Vol. 5", "Vol. 5.5", "Ch. 21–26", "Special", or the file name.
+    /// "Vol. 5", "Vol. 5.5", "Ch. 21–26", "Special", "2026 · #52", or the file name.
     var label: String {
+        if let issueNumber {
+            return issueYear.map { "\($0) · #\(issueNumber)" } ?? "#\(issueNumber)"
+        }
         switch kind {
         case .chapters:
             if let chapterRange { return "Ch. \(chapterRange)" }
@@ -302,6 +338,8 @@ final class ReadingSession {
     var pages: Int
     var seriesID: UUID?
     var volumeID: UUID?
+    /// Sent to the Home Server (or came from it).
+    var isSynced: Bool = false
 
     init(start: Date, seconds: Double, pages: Int, seriesID: UUID?, volumeID: UUID?) {
         self.id = UUID()
@@ -314,10 +352,11 @@ final class ReadingSession {
 }
 
 enum ServerKind: String, Codable, CaseIterable, Identifiable {
-    case komga, kavita, opds
+    case komga, kavita, opds, bookreader
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .bookreader: "BookReader Server"
         case .komga: "Komga"
         case .kavita: "Kavita"
         case .opds: "OPDS"
@@ -336,6 +375,20 @@ final class HomeServer {
     var username: String
     var libraries: [String] = []
     var addedAt: Date
+
+    // BookReader Server
+    /// The server's own id (stays the same whatever address it's reached at).
+    var serverUUID: String = ""
+    var lanAddress: String?
+    var tailscaleAddress: String?
+    /// The address that worked last.
+    var lastAddress: String?
+    var lastSeq: Int = 0
+    var deviceID: Int = 0
+    var version: String?
+    var lastSyncAt: Date?
+    /// Server library ids, in the same order as `libraries`.
+    var libraryIDs: [Int] = []
 
     init(name: String, kind: ServerKind, address: String, username: String) {
         self.id = UUID()

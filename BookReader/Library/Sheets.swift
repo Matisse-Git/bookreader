@@ -180,6 +180,7 @@ struct MediaRow: View {
 struct EditSeriesSheet: View {
     let series: Series
     @Environment(AppSettings.self) private var settings
+    @Environment(HomeServerService.self) private var home
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Series.fileTitle) private var allSeries: [Series]
@@ -217,13 +218,21 @@ struct EditSeriesSheet: View {
                 } footer: {
                     Text("Read from the file names. Tap − or + to change a number, or the menu to mark chapters, specials and duplicates.")
                 }
-                Section("Series") {
+                Section {
                     Button("Merge with Another Series…") { merging = true }
-                    Button("Move \(selectedForMove.isEmpty ? "Files" : "\(selectedForMove.count) Files") to a New Series…") {
-                        newSeriesName = ""
-                        moving = true
+                    if !series.isRemote {
+                        Button("Move \(selectedForMove.isEmpty ? "Files" : "\(selectedForMove.count) Files") to a New Series…") {
+                            newSeriesName = ""
+                            moving = true
+                        }
+                        .disabled(selectedForMove.isEmpty)
                     }
-                    .disabled(selectedForMove.isEmpty)
+                } header: {
+                    Text("Series")
+                } footer: {
+                    if series.isRemote {
+                        Text("Changes are kept on \(home.serverName) for every device. Files on the PC aren’t renamed or moved.")
+                    }
                 }
             }
             .navigationTitle("Edit Series")
@@ -237,8 +246,15 @@ struct EditSeriesSheet: View {
                 }
             }
             .sheet(isPresented: $merging) {
-                MergePicker(series: series, candidates: allSeries.filter { $0.id != series.id }) { target in
+                MergePicker(series: series, candidates: allSeries.filter { $0.id != series.id && $0.serverID == series.serverID }) { target in
                     save()
+                    if series.isRemote {
+                        let source = series
+                        Task { try? await home.merge(source, into: target) }
+                        merging = false
+                        dismiss()
+                        return
+                    }
                     for v in series.volumes { v.series = target }
                     context.delete(series)
                     try? context.save()
@@ -258,6 +274,9 @@ struct EditSeriesSheet: View {
 
     private func save() {
         for v in series.volumes {
+            if v.isRemote, let n = numbers[v.id], n != v.number {
+                Task { try? await home.setNumber(v, n) }
+            }
             if let n = numbers[v.id] { v.number = n }
             if let k = kinds[v.id] { v.kind = k }
             if let n = v.number { v.coverURL = series.volumeCovers[Volume.format(n)] }

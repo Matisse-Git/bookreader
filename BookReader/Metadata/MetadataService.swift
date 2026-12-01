@@ -16,6 +16,9 @@ final class MetadataService {
     /// True after a lookup failed because AniList couldn't be reached.
     var isOffline = false
     var isRefreshing = false
+    var lastError: String?
+    /// Matches for Home Server series are kept on the server.
+    @ObservationIgnored weak var homeServer: HomeServerService?
 
     private let container: ModelContainer
     private let settings: AppSettings
@@ -29,7 +32,7 @@ final class MetadataService {
     /// Searches AniList for a series and either applies the best match or sends it to Needs Review.
     @discardableResult
     func match(_ series: Series) async -> MatchOutcome {
-        if AppEnvironment.isDemo { return .noResults }
+        if AppEnvironment.isDemo || series.isRemote { return .noResults }
         let results: [AniListMedia]
         do {
             results = try await AniListClient.shared.search(series.fileTitle)
@@ -75,8 +78,24 @@ final class MetadataService {
 
     /// Copies titles, cover and details onto the series. Progress, volume numbers and status stay.
     func apply(_ media: AniListMedia, to series: Series, confidence: Double?) async {
+        if series.isRemote {
+            // The server keeps the match; it comes back with the next sync.
+            if series.anilistID != media.id {
+                series.mangaDexID = nil
+                series.volumeCovers = [:]
+            }
+            do {
+                try await homeServer?.setMatch(series, anilistID: media.id)
+            } catch {
+                lastError = error.localizedDescription
+                return
+            }
+            if settings.mangaDexCovers { await fetchMangaDex(for: series) }
+            return
+        }
         // Another series in the library may already be this AniList entry: merge into it.
-        if let existing = try? context.fetch(FetchDescriptor<Series>()).first(where: { $0.anilistID == media.id && $0.id != series.id }) {
+        let sid = series.serverID
+        if let existing = try? context.fetch(FetchDescriptor<Series>()).first(where: { $0.anilistID == media.id && $0.id != series.id && $0.serverID == sid }) {
             for v in series.volumes { v.series = existing }
             context.delete(series)
             try? context.save()
@@ -113,6 +132,9 @@ final class MetadataService {
     }
 
     func keepUnmatched(_ series: Series) {
+        if series.isRemote {
+            Task { try? await homeServer?.setMatch(series, anilistID: nil) }
+        }
         series.matchState = .keptUnmatched
         series.candidatesData = nil
         try? context.save()
@@ -149,6 +171,10 @@ final class MetadataService {
         defer { isRefreshing = false }
         let all = (try? context.fetch(FetchDescriptor<Series>())) ?? []
         for series in all {
+            if series.isRemote {
+                if series.anilistID != nil && settings.mangaDexCovers { await fetchMangaDex(for: series) }
+                continue
+            }
             if let id = series.anilistID {
                 if let media = try? await AniListClient.shared.media(id: id) {
                     await apply(media, to: series, confidence: series.matchConfidence)
@@ -161,7 +187,7 @@ final class MetadataService {
     }
 
     func retryPending() async {
-        let pending = ((try? context.fetch(FetchDescriptor<Series>())) ?? []).filter { $0.matchState == .pending }
+        let pending = ((try? context.fetch(FetchDescriptor<Series>())) ?? []).filter { $0.matchState == .pending && !$0.isRemote }
         for series in pending {
             if case .offline = await match(series) { break }
         }

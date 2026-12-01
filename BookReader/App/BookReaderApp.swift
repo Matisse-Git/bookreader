@@ -20,6 +20,7 @@ struct BookReaderApp: App {
                 .environment(env.importer)
                 .environment(env.account)
                 .environment(env.sync)
+                .environment(env.home)
                 .environment(env.lock)
                 .modelContainer(env.container)
                 .tint(Theme.accent)
@@ -38,6 +39,7 @@ struct BookReaderApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { env.appBecameActive() }
+            if phase == .background { env.appWentToBackground() }
             env.lock.scenePhaseChanged(phase, settings: env.settings)
         }
     }

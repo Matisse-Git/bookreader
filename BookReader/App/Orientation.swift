@@ -4,9 +4,12 @@ import UIKit
 /// On iPhone Duo the shell decides this per screen, so the lock lives here and not in the views.
 @MainActor
 enum OrientationLock {
-    static var mask: UIInterfaceOrientationMask = .portrait
+    /// iPad turns every way, everywhere.
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    static var mask: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
 
     static func allowLandscape(_ allowed: Bool) {
+        guard !isPad else { return }
         mask = allowed ? .allButUpsideDown : .portrait
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             for window in scene.windows {

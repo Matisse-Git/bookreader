@@ -9,6 +9,7 @@ struct ReaderView: View {
     @Environment(AppRouter.self) private var router
     @Environment(SyncService.self) private var sync
     @Environment(AniListAccount.self) private var account
+    @Environment(HomeServerService.self) private var home
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -27,11 +28,24 @@ struct ReaderView: View {
                     ProgressView().tint(.white)
                 }
             }
+            .overlay(alignment: .top) {
+                if let jump = home.jump, jump.volumeID == volume.id, let model, model.loader != nil {
+                    GoThereBanner(jump: jump) {
+                        model.jump(toPage: jump.page)
+                        home.jump = nil
+                    } dismiss: {
+                        home.jump = nil
+                    }
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: home.jump)
         }
         .preferredColorScheme(.dark)
         .task {
             if model == nil {
-                let m = ReaderModel(volume: volume, settings: settings, router: router, sync: sync, account: account, context: context)
+                let m = ReaderModel(volume: volume, settings: settings, router: router, sync: sync, account: account, context: context, home: home)
                 model = m
                 await m.load()
             }
@@ -44,6 +58,8 @@ struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             OrientationLock.allowLandscape(false)
             model?.endSession()
+            model?.close()
+            if home.jump?.volumeID == volume.id { home.jump = nil }
             if let s = volume.series { sync.push(s) }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -264,6 +280,46 @@ private struct ScrubPreview: View {
         .padding(.bottom, 8)
         .task(id: page) {
             image = await loader.image(page, maxPixel: 240)
+        }
+    }
+}
+
+/// "You're on p. 112 on iPad · Go There": progress moved on another device while this one is open.
+private struct GoThereBanner: View {
+    let jump: JumpPrompt
+    let go: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: jump.device.localizedCaseInsensitiveContains("ipad") ? "ipad" : "iphone")
+                .font(.title3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("You’re on p. \(jump.page + 1) on \(jump.device)")
+                    .font(.subheadline.weight(.semibold))
+                Text(jump.date, format: .relative(presentation: .named))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Go There", action: go)
+                .buttonStyle(.glassProminent)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("Stay Here")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 16)
+        .foregroundStyle(.white)
+        .task {
+            try? await Task.sleep(for: .seconds(12))
+            dismiss()
         }
     }
 }

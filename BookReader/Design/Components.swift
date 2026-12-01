@@ -58,7 +58,12 @@ extension Volume {
     var coverURLs: [URL] {
         var urls: [URL] = []
         if let s = coverURL, let u = URL(string: s) { urls.append(u) }
-        urls.append(thumbnailURL)
+        if let r = remoteID {
+            // The first page, sized down on the PC.
+            if let u = RemoteCovers.url(for: r, version: remoteVersion) { urls.append(u) }
+        } else {
+            urls.append(thumbnailURL)
+        }
         return urls
     }
 }

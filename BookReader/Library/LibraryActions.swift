@@ -63,6 +63,7 @@ struct SeriesMenuItems: View {
     var onRemove: () -> Void
     @Environment(AppRouter.self) private var router
     @Environment(SyncService.self) private var sync
+    @Environment(HomeServerService.self) private var home
     @Environment(\.modelContext) private var context
 
     var body: some View {
@@ -104,12 +105,32 @@ struct SeriesMenuItems: View {
             Label(series.markedAdult ? "Unmark as 18+" : "Mark as 18+", systemImage: "eye.slash")
         }
         .disabled(series.isAdult)
-        Button("Show in Files", systemImage: "folder") {
-            LibraryActions.showInFiles(series.sortedVolumes.first?.fileURL)
-        }
-        Divider()
-        Button(role: .destructive, action: onRemove) {
-            Label("Remove from Library", systemImage: "trash")
+        if series.isRemote {
+            Divider()
+            if series.readableVolumes.contains(where: { $0.isDownloaded }) {
+                Button("Remove Download", systemImage: "xmark.circle") { home.removeDownloads(series) }
+            }
+            if series.readableVolumes.contains(where: { !$0.isDownloaded }) {
+                Button("Download for Offline", systemImage: "arrow.down.circle") { home.download(series) }
+                    .disabled(!home.isOnline)
+            }
+            Button("Hide from Library", systemImage: "eye.slash") {
+                let s = series
+                Task { try? await home.hide(s) }
+            }
+            .disabled(!home.isOnline)
+            Button(role: .destructive, action: onRemove) {
+                Label("Delete from PC…", systemImage: "trash")
+            }
+            .disabled(!home.isOnline)
+        } else {
+            Button("Show in Files", systemImage: "folder") {
+                LibraryActions.showInFiles(series.sortedVolumes.first?.fileURL)
+            }
+            Divider()
+            Button(role: .destructive, action: onRemove) {
+                Label("Remove from Library", systemImage: "trash")
+            }
         }
     }
 }
@@ -120,22 +141,50 @@ struct RemoveSeriesDialog: ViewModifier {
     var onRemoved: () -> Void = {}
     @Environment(ImportManager.self) private var importer
     @Environment(AppSettings.self) private var settings
+    @Environment(HomeServerService.self) private var home
+    @State private var failure: String?
+
+    private var isRemote: Bool { series?.isRemote ?? false }
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            "Remove \(series?.title(settings.titleLanguage) ?? "this series")?",
+            isRemote ? "Delete \(series?.title(settings.titleLanguage) ?? "this series") from your PC?"
+                : "Remove \(series?.title(settings.titleLanguage) ?? "this series")?",
             isPresented: Binding(get: { series != nil }, set: { if !$0 { series = nil } }),
             titleVisibility: .visible
         ) {
-            Button("Remove from Library", role: .destructive) {
-                if let s = series {
-                    importer.remove(s)
-                    onRemoved()
+            if isRemote {
+                Button("Delete from PC", role: .destructive) {
+                    if let s = series {
+                        Task {
+                            do {
+                                try await home.deleteFromPC(s)
+                                onRemoved()
+                            } catch {
+                                failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                            }
+                        }
+                    }
+                    series = nil
                 }
-                series = nil
+            } else {
+                Button("Remove from Library", role: .destructive) {
+                    if let s = series {
+                        importer.remove(s)
+                        onRemoved()
+                    }
+                    series = nil
+                }
             }
         } message: {
-            Text("Its files are deleted from this iPhone. Progress is lost.")
+            Text(isRemote
+                 ? "Its folder is moved to the Recycle Bin on \(home.serverName), and it disappears from every device. To keep the files, choose Hide from Library instead."
+                 : "Its files are deleted from this iPhone. Progress is lost.")
+        }
+        .alert("Couldn’t Delete", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
         }
     }
 }

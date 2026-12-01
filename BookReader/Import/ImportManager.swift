@@ -114,7 +114,7 @@ final class ImportManager {
             if !known.contains(rel) { found.append((url, url.lastPathComponent)) }
         }
         // Files that disappeared
-        for volume in (try? context.fetch(FetchDescriptor<Volume>())) ?? [] {
+        for volume in (try? context.fetch(FetchDescriptor<Volume>())) ?? [] where !volume.isRemote {
             let exists = FileManager.default.fileExists(atPath: volume.fileURL.path)
             if !exists && volume.problem != .missingFile {
                 volume.problem = .missingFile
@@ -340,7 +340,7 @@ final class ImportManager {
 
     private func findOrCreateSeries(named name: String) -> Series {
         let key = FileNameParser.key(for: name)
-        let all = (try? context.fetch(FetchDescriptor<Series>())) ?? []
+        let all = ((try? context.fetch(FetchDescriptor<Series>())) ?? []).filter { !$0.isRemote }
         if let s = all.first(where: { $0.fileKey == key }) { return s }
         if let s = all.first(where: { s in
             ([s.englishTitle, s.romajiTitle, s.nativeTitle].compactMap { $0 } + s.synonyms).contains { FileNameParser.key(for: $0) == key }
@@ -434,6 +434,7 @@ final class ImportManager {
     // MARK: Removing
 
     func remove(_ volume: Volume) {
+        guard !volume.isRemote else { return }
         try? FileManager.default.removeItem(at: volume.fileURL)
         try? FileManager.default.removeItem(at: volume.thumbnailURL)
         let series = volume.series
@@ -445,6 +446,7 @@ final class ImportManager {
     }
 
     func remove(_ series: Series) {
+        guard !series.isRemote else { return }
         for v in series.volumes {
             try? FileManager.default.removeItem(at: v.fileURL)
             try? FileManager.default.removeItem(at: v.thumbnailURL)
@@ -456,7 +458,7 @@ final class ImportManager {
 
     /// Deletes the files of finished volumes but keeps the series and its progress.
     func removeFiles(of series: Series, onlyFinished: Bool) {
-        for v in series.volumes where !onlyFinished || v.isFinished {
+        for v in series.volumes where (!onlyFinished || v.isFinished) && !v.isRemote {
             try? FileManager.default.removeItem(at: v.fileURL)
             try? FileManager.default.removeItem(at: v.thumbnailURL)
             context.delete(v)
@@ -468,7 +470,7 @@ final class ImportManager {
     func cleanUpFinished() {
         guard settings.removeFinishedAfter30Days else { return }
         let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
-        for v in (try? context.fetch(FetchDescriptor<Volume>())) ?? [] where v.isFinished && (v.finishedAt ?? .distantFuture) < cutoff {
+        for v in (try? context.fetch(FetchDescriptor<Volume>())) ?? [] where v.isFinished && !v.isRemote && (v.finishedAt ?? .distantFuture) < cutoff {
             try? FileManager.default.removeItem(at: v.fileURL)
             v.problem = .missingFile
         }

@@ -8,6 +8,7 @@ struct SeriesDetailView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(SyncService.self) private var sync
     @Environment(ImportManager.self) private var importer
+    @Environment(HomeServerService.self) private var home
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
 
@@ -91,14 +92,22 @@ struct SeriesDetailView: View {
         .fileImporter(isPresented: Binding(get: { addingNumber != nil }, set: { if !$0 { addingNumber = nil } }),
                       allowedContentTypes: ImportTypes.all) { result in
             if case .success(let url) = result, let n = addingNumber {
-                importer.importVolume(url, into: series, number: n)
+                if series.isRemote {
+                    // Into the series folder on the PC; the server reads the number from the file name.
+                    let library = home.server.flatMap { s in zip(s.libraryIDs, s.libraries).first { $0.0 == series.remoteLibraryID }?.1 }
+                    home.upload([url], library: library ?? "Manga", series: series.fileTitle)
+                } else {
+                    importer.importVolume(url, into: series, number: n)
+                }
             }
             addingNumber = nil
         }
         .alert(problemTitle, isPresented: Binding(get: { problemVolume != nil }, set: { if !$0 { problemVolume = nil } }), presenting: problemVolume) { volume in
             Button("OK", role: .cancel) {}
-            Button("Show in Files") { LibraryActions.showInFiles(volume.fileURL) }
-            Button("Remove from Library", role: .destructive) { importer.remove(volume) }
+            if !volume.isRemote {
+                Button("Show in Files") { LibraryActions.showInFiles(volume.fileURL) }
+                Button("Remove from Library", role: .destructive) { importer.remove(volume) }
+            }
         } message: { volume in
             Text(problemMessage(volume))
         }
@@ -251,15 +260,41 @@ struct VolumeTile: View {
     var action: () -> Void
     @Environment(SyncService.self) private var sync
     @Environment(ImportManager.self) private var importer
+    @Environment(HomeServerService.self) private var home
     @Environment(\.modelContext) private var context
+
+    /// Streams from the server, which can't be reached now.
+    private var unavailable: Bool { volume.isRemote && !volume.isDownloaded && !home.isOnline }
+    private var isNew: Bool {
+        volume.isRemote && volume.isUnread && Date().timeIntervalSince(volume.addedAt) < 3 * 24 * 3600
+    }
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 CoverView(urls: volume.coverURLs, title: "\(seriesTitle)\n\(volume.label)", greyed: volume.problem != nil)
                     .overlay(alignment: .topTrailing) {
-                        if volume.isFinished { DoneBadge(size: 20).padding(5) }
+                        if volume.isFinished { DoneBadge(size: 20).padding(5) } else if isNew { NewBadge().padding(5) }
                     }
+                    .overlay(alignment: .topLeading) {
+                        if let p = home.downloads[volume.id] {
+                            ProgressView(value: p)
+                                .progressViewStyle(.circular)
+                                .controlSize(.small)
+                                .padding(5)
+                                .background(.black.opacity(0.45), in: Circle())
+                                .padding(5)
+                        } else if volume.isDownloaded || unavailable {
+                            Image(systemName: unavailable ? "icloud.slash" : "arrow.down.circle.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(5)
+                                .background(.black.opacity(0.45), in: Circle())
+                                .padding(5)
+                                .accessibilityLabel(unavailable ? "Not available offline" : "Downloaded")
+                        }
+                    }
+                    .opacity(unavailable ? 0.5 : 1)
                     .overlay(alignment: .bottom) {
                         if !volume.isFinished && volume.currentPage > 0 {
                             ProgressLine(value: volume.progress).padding(.horizontal, 6).padding(.bottom, 6)
@@ -288,11 +323,20 @@ struct VolumeTile: View {
                     Label(volume.isFinished ? "Mark as Unread" : "Mark as Read", systemImage: "checkmark.circle")
                 }
             }
-            Button("Show in Files", systemImage: "folder") { LibraryActions.showInFiles(volume.fileURL) }
-            Button(role: .destructive) {
-                importer.remove(volume)
-            } label: {
-                Label("Remove Volume", systemImage: "trash")
+            if volume.isRemote {
+                if volume.isDownloaded {
+                    Button("Remove Download", systemImage: "xmark.circle") { home.removeDownload(volume) }
+                } else if volume.problem == nil {
+                    Button("Download for Offline", systemImage: "arrow.down.circle") { home.download(volume) }
+                        .disabled(!home.isOnline || home.downloads[volume.id] != nil)
+                }
+            } else {
+                Button("Show in Files", systemImage: "folder") { LibraryActions.showInFiles(volume.fileURL) }
+                Button(role: .destructive) {
+                    importer.remove(volume)
+                } label: {
+                    Label("Remove Volume", systemImage: "trash")
+                }
             }
         }
     }
@@ -307,7 +351,11 @@ struct VolumeTile: View {
         }
         if volume.kind == .duplicate { return "Duplicate" }
         if volume.isFinished { return "Read" }
-        if volume.currentPage > 0 { return "\(Int(volume.progress * 100))%" }
+        if volume.currentPage > 0 {
+            if let device = volume.progressDevice { return "\(Int(volume.progress * 100))% · on \(device)" }
+            return "\(Int(volume.progress * 100))%"
+        }
+        if unavailable { return "Not downloaded" }
         return "Unread"
     }
 

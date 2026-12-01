@@ -2,9 +2,9 @@ import SwiftData
 import SwiftUI
 import UIKit
 
-/// Home servers in Settings.
+/// Komga, Kavita and OPDS catalogues in Settings (books are downloaded from them).
 struct ServersView: View {
-    @Query(sort: \HomeServer.addedAt) private var servers: [HomeServer]
+    @Query(filter: #Predicate<HomeServer> { $0.kindRaw != "bookreader" }, sort: \HomeServer.addedAt) private var servers: [HomeServer]
     @Environment(\.modelContext) private var context
     @State private var adding = false
 
@@ -37,7 +37,7 @@ struct ServersView: View {
                 Text("Komga, Kavita or any OPDS catalogue on your network. Books you download are added to the library.")
             }
         }
-        .navigationTitle("Home Servers")
+        .navigationTitle("OPDS Catalogues")
         .sheet(isPresented: $adding) { AddServerSheet() }
     }
 }
@@ -69,7 +69,7 @@ struct AddServerSheet: View {
                 }
                 Section {
                     Picker("Server", selection: $kind) {
-                        ForEach(ServerKind.allCases) { Text($0.label).tag($0) }
+                        ForEach(ServerKind.allCases.filter { $0 != .bookreader }) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     TextField("Name", text: $name)

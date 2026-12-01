@@ -21,7 +21,7 @@ actor ImageStore {
             if url.isFileURL {
                 return await Task.detached(priority: .userInitiated) { ImageDecoding.image(url: url, maxPixel: maxPixel) }.value
             }
-            let file = AppPaths.remoteImages.appendingPathComponent(Self.hash(url.absoluteString))
+            let file = AppPaths.remoteImages.appendingPathComponent(Self.hash(Self.diskKey(url)))
             if FileManager.default.fileExists(atPath: file.path) {
                 return await Task.detached(priority: .userInitiated) { ImageDecoding.image(url: file, maxPixel: maxPixel) }.value
             }
@@ -40,6 +40,13 @@ actor ImageStore {
     }
 
     func clearMemory() { memory.removeAllObjects() }
+
+    /// Home Server covers are kept whichever address (home Wi-Fi or Tailscale) they came from.
+    nonisolated static func diskKey(_ url: URL) -> String {
+        guard url.path.hasPrefix("/api/v1/"), var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        c.queryItems = c.queryItems?.filter { $0.name != "key" }
+        return "bookreader-server:" + c.path + "?" + (c.query ?? "")
+    }
 
     nonisolated static func hash(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()

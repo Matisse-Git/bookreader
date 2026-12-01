@@ -31,6 +31,11 @@ enum ReaderBackground: String, CaseIterable, Identifiable {
     var label: String { rawValue.capitalized }
 }
 
+/// Which library the Library tab shows.
+enum LibrarySource: String {
+    case server, device
+}
+
 enum AdultContentMode: String, CaseIterable, Identifiable {
     case show, blur, hide
     var id: String { rawValue }
@@ -92,6 +97,19 @@ final class AppSettings {
     }
     var watchedFolderSeen: [String] = AppSettings.store.stringArray(forKey: "watchedFolderSeen") ?? [] {
         didSet { Self.store.set(watchedFolderSeen, forKey: "watchedFolderSeen") }
+    }
+
+    // Home Server
+    var librarySource: LibrarySource = LibrarySource(rawValue: AppSettings.store.string(forKey: "librarySource") ?? "") ?? .server {
+        didSet { Self.store.set(librarySource.rawValue, forKey: "librarySource") }
+    }
+    /// Size limit of streamed pages kept on this device, in MB.
+    var streamCacheMB: Int = AppSettings.store.object(forKey: "streamCacheMB") as? Int ?? 1024 {
+        didSet { Self.store.set(streamCacheMB, forKey: "streamCacheMB") }
+    }
+    /// The "Move this iPhone's library to the server?" offer was answered.
+    var uploadOfferAnswered: Bool = AppSettings.store.bool(forKey: "uploadOfferAnswered") {
+        didSet { Self.store.set(uploadOfferAnswered, forKey: "uploadOfferAnswered") }
     }
 
     // Storage

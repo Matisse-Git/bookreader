@@ -19,7 +19,8 @@ struct LibraryView: View {
     @Environment(ImportManager.self) private var importer
     @Environment(MetadataService.self) private var metadata
     @Environment(AppLock.self) private var lock
-    @Query(sort: \Series.addedAt, order: .reverse) private var allSeries: [Series]
+    @Environment(HomeServerService.self) private var home
+    @Query(sort: \Series.addedAt, order: .reverse) private var everySeries: [Series]
     @Query(sort: \LibraryCollection.createdAt) private var collections: [LibraryCollection]
     @AppStorage("librarySort") private var sortRaw = LibrarySort.recentlyRead.rawValue
     @State private var status: ReadingStatus?
@@ -27,6 +28,12 @@ struct LibraryView: View {
     @State private var removing: Series?
 
     private var sort: LibrarySort { LibrarySort(rawValue: sortRaw) ?? .recentlyRead }
+
+    /// Home Server or this device, once a server is paired.
+    private var source: LibrarySource { home.isPaired ? settings.librarySource : .device }
+    private var isServer: Bool { source == .server }
+    /// The series in the library being shown.
+    private var allSeries: [Series] { everySeries.filter { $0.isRemote == isServer } }
 
     private var shownSeries: [Series] {
         var list = allSeries.filter { !$0.volumes.isEmpty }
@@ -54,7 +61,7 @@ struct LibraryView: View {
 
     var body: some View {
         Group {
-            if allSeries.isEmpty && !importer.isWorking {
+            if everySeries.isEmpty && !importer.isWorking && !home.isPaired {
                 FirstRunView()
             } else {
                 ScrollView {
@@ -68,16 +75,30 @@ struct LibraryView: View {
         .navigationTitle("Library")
         .toolbar { toolbar }
         .removeSeriesDialog($removing)
-        .refreshable { importer.scanDocuments(); importer.scanWatchedFolder() }
+        .refreshable {
+            if isServer {
+                if home.isOnline { await home.sync() } else { home.retry() }
+            } else {
+                importer.scanDocuments()
+                importer.scanWatchedFolder()
+            }
+        }
     }
 
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if importer.isWorking && !importer.showSheet {
+            if home.isPaired {
+                LibrarySourcePicker()
+            }
+            if isServer {
+                ServerStatusCard()
+                if !home.uploads.isEmpty { UploadsCard() }
+            }
+            if importer.isWorking && !importer.showSheet && !isServer {
                 ImportProgressRow()
             }
-            if metadata.isOffline && pendingCount > 0 {
+            if metadata.isOffline && pendingCount > 0 && !isServer {
                 OfflineBanner(count: pendingCount)
             }
             if let s = continueSeries, status == nil, collectionID == nil {
@@ -104,7 +125,7 @@ struct LibraryView: View {
                     }
                 }
                 if shownSeries.isEmpty {
-                    Text(status == nil ? "Nothing here yet." : "No series are \(status!.label.lowercased()).")
+                    Text(emptyText)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 30)
@@ -112,6 +133,15 @@ struct LibraryView: View {
             }
         }
         .padding(.top, 4)
+    }
+
+    private var emptyText: String {
+        if let status { return "No series are \(status.label.lowercased())." }
+        if isServer {
+            if home.isSyncing || home.connection == .connecting { return "Loading your server library…" }
+            return "No series on \(home.serverName) yet. Add folders to its book folder on the PC, or upload with +."
+        }
+        return home.isPaired ? "Nothing on this \(home.deviceKind). Series you import here stay on it." : "Nothing here yet."
     }
 
     private var header: String {
@@ -169,7 +199,9 @@ struct LibraryView: View {
                 Button("Refresh All Metadata", systemImage: "arrow.clockwise") {
                     Task { await metadata.refreshAll() }
                 }
-                Button("Show in Files", systemImage: "folder") { LibraryActions.showInFiles() }
+                if !isServer {
+                    Button("Show in Files", systemImage: "folder") { LibraryActions.showInFiles() }
+                }
             } label: {
                 Label("More", systemImage: "ellipsis")
             }
@@ -178,10 +210,12 @@ struct LibraryView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
+                router.importToServer = isServer
                 router.showImporter = true
             } label: {
-                Label("Import files", systemImage: "plus")
+                Label(isServer ? "Upload to \(home.serverName)" : "Import files", systemImage: "plus")
             }
+            .disabled(isServer && !home.isOnline)
             .buttonStyle(.glassProminent)
             .tint(Theme.accent)
         }
@@ -193,8 +227,14 @@ struct SeriesTile: View {
     let series: Series
     @Environment(AppSettings.self) private var settings
     @Environment(AppLock.self) private var lock
+    @Environment(HomeServerService.self) private var home
 
     private var hidden: Bool { series.isAdultContent && settings.adultMode == .blur && !lock.adultUnlocked }
+    /// A server series with nothing downloaded while the server can't be reached.
+    private var unavailable: Bool { series.isRemote && !home.isOnline && !series.volumes.contains(where: \.isDownloaded) }
+    private var allDownloaded: Bool {
+        series.isRemote && !series.readableVolumes.isEmpty && series.readableVolumes.allSatisfy(\.isDownloaded)
+    }
 
     var body: some View {
         NavigationLink(value: series.id) {
@@ -214,6 +254,18 @@ struct SeriesTile: View {
                                 .padding(.horizontal, 6).padding(.bottom, 6)
                         }
                     }
+                    .overlay(alignment: .topLeading) {
+                        if unavailable || allDownloaded {
+                            Image(systemName: unavailable ? "icloud.slash" : "arrow.down.circle.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(5)
+                                .background(.black.opacity(0.45), in: Circle())
+                                .padding(5)
+                                .accessibilityLabel(unavailable ? "Not available offline" : "Downloaded")
+                        }
+                    }
+                    .opacity(unavailable ? 0.5 : 1)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hidden ? "Hidden title" : series.title(settings.titleLanguage))
                         .font(.system(size: 13, weight: .semibold))

@@ -33,6 +33,8 @@ final class AniListAccount {
     private(set) var token: String?
     var viewer: AniListViewer?
     var lastError: String?
+    /// Told when the sign-in changes, so a paired Home Server can keep the list up to date.
+    @ObservationIgnored var onTokenChange: ((String?) -> Void)?
 
     init() {
         token = AppEnvironment.isDemo ? nil : Keychain.get("anilist.token")
@@ -70,6 +72,7 @@ final class AniListAccount {
         }
         token = access
         Keychain.set(access, for: "anilist.token")
+        onTokenChange?(access)
         lastError = nil
         Task { await loadViewer() }
     }
@@ -89,6 +92,7 @@ final class AniListAccount {
     }
 
     func disconnect() {
+        if token != nil { onTokenChange?(nil) }
         token = nil
         viewer = nil
         Keychain.set(nil, for: "anilist.token")

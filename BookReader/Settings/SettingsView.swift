@@ -6,12 +6,30 @@ struct SettingsView: View {
     @Environment(MetadataService.self) private var metadata
     @Environment(ImportManager.self) private var importer
     @Environment(AniListAccount.self) private var account
-    @Query(sort: \HomeServer.addedAt) private var servers: [HomeServer]
+    @Environment(HomeServerService.self) private var home
     @State private var pickingFolder = false
 
     var body: some View {
         @Bindable var settings = settings
         List {
+            Section {
+                NavigationLink {
+                    HomeServerSettingsView()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "server.rack")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Theme.accent.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(home.isPaired ? home.serverName : "Home Server")
+                            Text(homeDetail).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+
             Section("Library") {
                 Picker("Title Language", selection: $settings.titleLanguage) {
                     ForEach(TitleLanguage.allCases) { Text($0.label).tag($0) }
@@ -64,7 +82,9 @@ struct SettingsView: View {
             } header: {
                 Text("Metadata")
             } footer: {
-                Text("Only series titles are sent to AniList and MangaDex. Your files never leave this iPhone.")
+                Text(home.isPaired
+                     ? "Only series titles are sent to AniList and MangaDex. Your Home Server matches its own series and keeps your AniList list up to date."
+                     : "Only series titles are sent to AniList and MangaDex. Your files never leave this iPhone.")
             }
 
             Section("Reader defaults") {
@@ -84,11 +104,6 @@ struct SettingsView: View {
             }
 
             Section {
-                NavigationLink {
-                    ServersView()
-                } label: {
-                    LabeledContent("Home Servers", value: servers.isEmpty ? "None" : "\(servers.count)")
-                }
                 NavigationLink("Storage") { StorageView() }
                 NavigationLink("Privacy") { PrivacyView() }
             }
@@ -102,6 +117,18 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { importer.setWatchedFolder(url) }
+        }
+    }
+}
+
+extension SettingsView {
+    fileprivate var homeDetail: String {
+        guard home.isPaired else { return "Stream your collection from a PC" }
+        switch home.connection {
+        case .online(let ts): return ts ? "Connected through Tailscale" : "Connected"
+        case .connecting: return "Connecting…"
+        case .offline: return "Can’t be reached"
+        case .none: return "Not connected"
         }
     }
 }
@@ -158,14 +185,19 @@ struct BackgroundSwatches: View {
 struct StorageView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(ImportManager.self) private var importer
-    @Query private var allSeries: [Series]
+    @Environment(HomeServerService.self) private var home
+    @Query private var everySeries: [Series]
     @State private var volumesSize: Int64 = 0
+    @State private var streamSize: Int64 = 0
+    @State private var offlineSize: Int64 = 0
+
+    private var allSeries: [Series] { everySeries.filter { !$0.isRemote } }
     @State private var coversSize: Int64 = 0
     @State private var cacheSize: Int64 = 0
     @State private var freeSpace: Int64 = 0
     @State private var sizes: [UUID: Int64] = [:]
 
-    private var total: Int64 { volumesSize + coversSize + cacheSize }
+    private var total: Int64 { volumesSize + coversSize + cacheSize + streamSize + offlineSize }
 
     var body: some View {
         @Bindable var settings = settings
@@ -180,12 +212,18 @@ struct StorageView: View {
                             Rectangle().fill(Theme.accent).frame(width: geo.size.width * Double(volumesSize) / t)
                             Rectangle().fill(Color.orange).frame(width: geo.size.width * Double(coversSize) / t)
                             Rectangle().fill(Color.gray).frame(width: max(2, geo.size.width * Double(cacheSize) / t))
+                            if streamSize + offlineSize > 0 {
+                                Rectangle().fill(Color.teal).frame(width: geo.size.width * Double(streamSize + offlineSize) / t)
+                            }
                         }
                         .clipShape(Capsule())
                     }
                     .frame(height: 10)
                     .accessibilityLabel("Storage: \(bytes(volumesSize)) volumes, \(bytes(coversSize)) covers, \(bytes(cacheSize)) cache")
                     VStack(alignment: .leading, spacing: 4) {
+                        if home.isPaired {
+                            legend(.teal, "From \(home.serverName) · \(bytes(streamSize + offlineSize))")
+                        }
                         legend(Theme.accent, "Volumes · \(bytes(volumesSize))")
                         legend(.orange, "Covers & thumbnails · \(bytes(coversSize))")
                         legend(.gray, "Cache · \(bytes(cacheSize))")
@@ -196,6 +234,34 @@ struct StorageView: View {
                     try? FileManager.default.removeItem(at: AppPaths.remoteImages)
                     URLCache.shared.removeAllCachedResponses()
                     Task { await ImageStore.shared.clearMemory(); measure() }
+                }
+            }
+            if home.isPaired {
+                Section {
+                    Picker("Keep Streamed Pages", selection: $settings.streamCacheMB) {
+                        Text("500 MB").tag(500)
+                        Text("1 GB").tag(1024)
+                        Text("2 GB").tag(2048)
+                        Text("5 GB").tag(5120)
+                    }
+                    LabeledContent("Streamed Pages", value: bytes(streamSize))
+                    NavigationLink {
+                        DownloadsView()
+                    } label: {
+                        LabeledContent("Downloaded for Offline", value: bytes(offlineSize))
+                    }
+                    Button("Clear Streamed Pages") {
+                        PageStore.removeAll()
+                        measure()
+                    }
+                } header: {
+                    Text(home.serverName)
+                } footer: {
+                    Text("Pages you’ve read are kept so they open instantly and work offline for a while. The oldest go first when the limit is reached.")
+                }
+                .onChange(of: settings.streamCacheMB) { _, mb in
+                    PageStore.trim(limit: Int64(mb) << 20)
+                    measure()
                 }
             }
             Section {
@@ -258,6 +324,8 @@ struct StorageView: View {
         volumesSize = volumes
         coversSize = AppPaths.thumbnails.allocatedSize
         cacheSize = AppPaths.remoteImages.allocatedSize
+        streamSize = PageStore.cacheSize
+        offlineSize = PageStore.offlineSize
         let values = try? AppPaths.documents.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         freeSpace = values?.volumeAvailableCapacityForImportantUsage ?? 0
     }
