@@ -43,6 +43,14 @@ final class ScreenshotTests: XCTestCase {
         sleep(1)
     }
 
+    /// Drags across the middle of the screen, like turning a page by hand.
+    private func swipePage(_ app: XCUIApplication, leftToRight: Bool) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: leftToRight ? 0.12 : 0.88, dy: 0.5))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: leftToRight ? 0.88 : 0.12, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: to)
+        sleep(2)
+    }
+
     /// The tab bar minimizes while scrolling down; scrolling back up brings the tabs back.
     private func tab(_ app: XCUIApplication, _ name: String) -> Bool {
         let button = app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
@@ -154,9 +162,19 @@ final class ScreenshotTests: XCTestCase {
                     tap(app.buttons["Done"])
                     sleep(1)
                 }
+                // Right to left: dragging the left edge over to the right turns forward (7 → 8).
+                swipePage(app, leftToRight: true)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                sleep(1)
+                snap(app, "16b-after-swipe-forward")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                sleep(1)
+                swipePage(app, leftToRight: false)
                 XCUIDevice.shared.orientation = .landscapeLeft
                 sleep(3)
                 snap(app, "17-spread")
+                swipePage(app, leftToRight: true)
+                snap(app, "17b-spread-after-swipe-forward")
                 XCUIDevice.shared.orientation = .portrait
                 sleep(2)
                 // Right to left: the left edge turns forward. Turning past the last page shows the end card.

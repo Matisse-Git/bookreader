@@ -72,7 +72,8 @@ private struct ReaderContent: View {
                     StripReader(model: model)
                 } else {
                     PagedReader(model: model, style: settings.pageTurn)
-                        .id("\(settings.pageTurn.rawValue)-\(settings.readingDirection.rawValue)")
+                        // A new controller for each layout: the page curl's spine can't move once it's built.
+                        .id("\(settings.pageTurn.rawValue)-\(settings.readingDirection.rawValue)-\(model.isLandscape)")
                         .ignoresSafeArea()
                 }
                 ReaderControls(model: model)

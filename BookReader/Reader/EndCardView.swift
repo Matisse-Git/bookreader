@@ -4,16 +4,18 @@ import SwiftUI
 /// At the end of a finished series with AniList connected, it asks for a rating instead.
 struct EndCardView: View {
     let model: ReaderModel
+    /// Shown as a page of the book (page curl) rather than full screen, so it may be short on room.
+    var inBook = false
 
     var body: some View {
         ZStack {
             RadialGradient(colors: [Color(red: 0.16, green: 0.09, blue: 0.07), Color(red: 0.067, green: 0.067, blue: 0.075)],
                            center: .top, startRadius: 0, endRadius: 520)
                 .ignoresSafeArea()
-            if model.isLastOfSeries && model.account.isConnected {
-                RateContent(model: model)
-            } else {
-                EndContent(model: model)
+            ViewThatFits(in: .vertical) {
+                content
+                ScrollView { content.padding(.vertical, 60) }
+                    .scrollIndicators(.hidden)
             }
             VStack {
                 HStack {
@@ -27,13 +29,21 @@ struct EndCardView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 58)
+                .padding(.top, inBook ? 12 : 58)
                 Spacer()
             }
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .onAppear { model.finishVolume() }
+    }
+
+    @ViewBuilder private var content: some View {
+        if model.isLastOfSeries && model.account.isConnected {
+            RateContent(model: model)
+        } else {
+            EndContent(model: model)
+        }
     }
 }
 

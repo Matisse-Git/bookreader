@@ -71,6 +71,8 @@ final class ReaderModel {
     /// Longest screen side in pixels, which pages are decoded at; set by the page view once it's on screen.
     var pageMaxPixel: CGFloat = 2622
     private var pageSizes: [Int: CGSize] = [:]
+    /// Width ÷ height of a typical page. The page curl's leaf is cut to this shape.
+    var pageAspect: CGFloat = 0.7
 
     private var sessionStart = Date()
     private var pagesSeen: Set<Int> = []
@@ -122,7 +124,12 @@ final class ReaderModel {
         let url = volume.fileURL
         let kind = volume.bookKind
         do {
-            let source = try await Task.detached(priority: .userInitiated) { try BookOpener.open(url, kind: kind) }.value
+            let (source, sample) = try await Task.detached(priority: .userInitiated) { () -> (BookSource, CGSize?) in
+                let source = try BookOpener.open(url, kind: kind)
+                // Page 2 rather than the cover, which is sometimes a different shape.
+                return (source, source.pixelSize(at: min(1, max(0, source.pageCount - 1))))
+            }.value
+            if let sample, sample.height > 0, sample.width < sample.height * 1.1 { pageAspect = sample.width / sample.height }
             loader = PageLoader(source: source)
             pageCount = source.pageCount
             chapters = source.chapters
@@ -130,7 +137,7 @@ final class ReaderModel {
             rebuildPositions(keepingPage: min(volume.currentPage, max(0, pageCount - 1)))
             sessionStart = Date()
             pagesSeen = [currentPage]
-            if isLandscape { Task { await measurePages() } }
+            Task { await measurePages() }
         } catch {
             loadError = (error as? LocalizedError)?.errorDescription ?? "This volume can’t be opened."
         }
@@ -145,7 +152,8 @@ final class ReaderModel {
         if landscape && pageSizes.isEmpty { Task { await measurePages() } }
     }
 
-    /// Wide pages stay alone in a spread, so landscape pairing needs every page's shape.
+    /// Wide pages stay alone in a spread, so landscape pairing needs every page's shape;
+    /// the typical shape also sets the size of the page curl's leaf.
     private func measurePages() async {
         guard let loader else { return }
         let count = pageCount
@@ -155,10 +163,10 @@ final class ReaderModel {
             return out
         }.value
         pageSizes = sizes
-        if isLandscape {
-            rebuildPositions(keepingPage: currentPage)
-            pagedController?.reload()
-        }
+        let tall = sizes.values.filter { $0.height > 0 && $0.width < $0.height * 1.1 }.map { $0.width / $0.height }.sorted()
+        if !tall.isEmpty { pageAspect = tall[tall.count / 2] }
+        if isLandscape { rebuildPositions(keepingPage: currentPage) }
+        pagedController?.reload()
     }
 
     func isWide(_ page: Int) -> Bool {

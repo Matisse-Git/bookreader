@@ -4,8 +4,13 @@ import VisionKit
 
 /// Page curl (or slide) through a volume with UIPageViewController.
 ///
-/// Right to left: going forward reveals the page "before" in UIKit's terms, so the leaf lifts
-/// from the left edge and turns toward the spine on the right, like a printed manga.
+/// Curl works like a printed book:
+/// - Portrait: one leaf the size of the page (not the screen), hinged on the right for right-to-left
+///   reading, so the black bars above and below never curl.
+/// - Landscape: an open book, two leaves around a spine in the middle. Turning lifts one page and
+///   folds it over the spine. A wide page is split into its two halves, which lie side by side.
+///
+/// Slide keeps one screen per position (a spread slides as one).
 struct PagedReader: UIViewControllerRepresentable {
     let model: ReaderModel
     let style: PageTurnStyle
@@ -21,14 +26,42 @@ struct PagedReader: UIViewControllerRepresentable {
     }
 }
 
+/// A part of the open book: a page, half of a wide page, an empty page, or (part of) the end card.
+enum BookSlot: Equatable {
+    enum Half { case left, right }
+    case page(Int)
+    case half(Int, Half)
+    case blank
+    case end(Half?)
+}
+
+/// Anything the page view controller pages through.
+protocol BookLeaf: UIViewController {
+    var position: Int { get }
+    var order: Int { get }
+}
+
 final class PagedReaderController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
     let model: ReaderModel
     let style: PageTurnStyle
+    /// Fixed for the life of this controller; turning the iPhone builds a new one.
+    let isSpread: Bool
     private var pageVC: UIPageViewController!
+
+    /// Every leaf in the page view controller's own order, which runs backwards for right to left.
+    private var leaves: [(position: Int, slot: BookSlot)] = []
+    private var reversedOrder = false
+
+    private var isBook: Bool { style == .curl }
+
+    /// With the spine on the right, a forward turn lifts the left edge and folds it to the right,
+    /// which is how a right-to-left book turns, so the order isn't reversed.
+    static let rightSpineTurnsForward = true
 
     init(model: ReaderModel, style: PageTurnStyle) {
         self.model = model
         self.style = style
+        self.isSpread = model.isLandscape
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -37,18 +70,17 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.readerBackgroundUI(model.settings.readerBackground)
-        pageVC = UIPageViewController(
-            transitionStyle: style == .curl ? .pageCurl : .scroll,
-            navigationOrientation: .horizontal,
-            options: style == .curl ? [.spineLocation: NSNumber(value: UIPageViewController.SpineLocation.min.rawValue)]
-                                    : [.interPageSpacing: NSNumber(value: 12)]
-        )
+        let options: [UIPageViewController.OptionsKey: Any]
+        if isBook {
+            options = [.spineLocation: NSNumber(value: spine.rawValue)]
+        } else {
+            options = [.interPageSpacing: NSNumber(value: 12)]
+        }
+        pageVC = UIPageViewController(transitionStyle: isBook ? .pageCurl : .scroll, navigationOrientation: .horizontal, options: options)
         pageVC.dataSource = self
         pageVC.delegate = self
-        pageVC.isDoubleSided = false
+        if isBook { pageVC.isDoubleSided = isSpread }
         addChild(pageVC)
-        pageVC.view.frame = view.bounds
-        pageVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(pageVC.view)
         pageVC.didMove(toParent: self)
 
@@ -58,93 +90,152 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         tap.delegate = self
         view.addGestureRecognizer(tap)
 
-        pageVC.setViewControllers([makePage(model.positionIndex)], direction: .forward, animated: false)
+        rebuildLeaves()
+        pageVC.setViewControllers(controllers(for: model.positionIndex), direction: .forward, animated: false)
     }
 
-    /// Shows the current position again, after pages were regrouped (portrait ↔ spreads).
-    /// Deferred, because a page-curl controller puts back its own pages while it rotates.
-    func reload() {
-        guard isViewLoaded else { return }
-        DispatchQueue.main.async { [weak self] in self?.showCurrentIfStale() }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        pageVC.view.frame = isBook ? bookFrame(in: view.bounds) : view.bounds
     }
 
-    /// Replaces the visible screen when it doesn't hold the pages of the current position.
-    private func showCurrentIfStale() {
-        let index = model.positionIndex
-        let expected: [Int]? = model.positions[safe: index].map { model.isRTL ? $0.reversed() : $0 }
-        let shown = pageVC.viewControllers?.first
-        let stale: Bool
-        if let page = shown as? PageImageController {
-            stale = page.pages != expected
-        } else if let host = shown as? PositionedHost {
-            stale = host.position != index
+    /// The leaf (or open book) is the size of the pages, centred, so only paper curls.
+    private func bookFrame(in bounds: CGRect) -> CGRect {
+        let aspect = max(0.3, model.pageAspect) * (isSpread ? 2 : 1)
+        guard bounds.width > 0, bounds.height > 0 else { return bounds }
+        var size = CGSize(width: bounds.width, height: bounds.width / aspect)
+        if size.height > bounds.height { size = CGSize(width: bounds.height * aspect, height: bounds.height) }
+        let x = ((bounds.width - size.width) / 2).rounded()
+        let y = ((bounds.height - size.height) / 2).rounded()
+        return CGRect(x: x, y: y, width: size.width.rounded(), height: size.height.rounded())
+    }
+
+    private var spine: UIPageViewController.SpineLocation {
+        if isSpread { return .mid }
+        return model.isRTL ? .max : .min
+    }
+
+    /// Lays every position out as leaves. A spread is always two leaves, so they stay paired
+    /// left and right around the spine.
+    private func rebuildLeaves() {
+        var reading: [(Int, BookSlot)] = []
+        for p in 0...model.positions.count {
+            for slot in slots(at: p) { reading.append((p, slot)) }
+        }
+        if isBook {
+            reversedOrder = model.isRTL && (isSpread || !Self.rightSpineTurnsForward)
         } else {
-            stale = true
+            reversedOrder = model.isRTL
         }
-        if stale {
-            pageVC.setViewControllers([makePage(index)], direction: .forward, animated: false)
+        leaves = reversedOrder ? reading.reversed() : reading
+    }
+
+    /// The leaves of one position, in reading order.
+    private func slots(at position: Int) -> [BookSlot] {
+        let firstHalf: BookSlot.Half = model.isRTL ? .right : .left
+        let secondHalf: BookSlot.Half = model.isRTL ? .left : .right
+        guard position < model.positions.count else {
+            return isBook && isSpread ? [.end(firstHalf), .end(secondHalf)] : [.end(nil)]
+        }
+        let pages = model.positions[position]
+        guard isBook else { return [.page(pages[0])] } // slide: one screen per position, see makeLeaf
+        guard isSpread else { return pages.map { .page($0) } }
+        if pages.count >= 2 { return [.page(pages[0]), .page(pages[1])] }
+        if model.isWide(pages[0]) { return [.half(pages[0], firstHalf), .half(pages[0], secondHalf)] }
+        return [.page(pages[0]), .blank]
+    }
+
+    /// The view controllers to show for a position: one, or the two leaves of an open book.
+    private func controllers(for position: Int) -> [UIViewController] {
+        let indices = leaves.indices.filter { leaves[$0].position == position }.sorted()
+        guard !indices.isEmpty else { return [] }
+        if isBook && isSpread { return indices.prefix(2).map { makeLeaf($0) } }
+        return [makeLeaf(indices[0])]
+    }
+
+    private func makeLeaf(_ order: Int) -> UIViewController {
+        let (position, slot) = leaves[order]
+        switch slot {
+        case .end(let half):
+            let host = PositionedHost(rootView: AnyView(EndCardLeaf(model: model, half: half, inBook: isBook)))
+            host.position = position
+            host.order = order
+            host.view.backgroundColor = .black
+            host.safeAreaRegions = []
+            return host
+        case .page where !isBook:
+            // Slide shows a whole spread on one screen, in reading order from the left.
+            let pages = model.positions[position]
+            let pieces = (model.isRTL ? pages.reversed() : pages).map { PageImageController.Piece(page: $0, half: nil) }
+            return PageImageController(position: position, order: order, pieces: pieces, alignment: .center, model: model)
+        case .page(let page):
+            return PageImageController(position: position, order: order, pieces: [.init(page: page, half: nil)],
+                                       alignment: alignment(forLeafAt: order), model: model)
+        case .half(let page, let half):
+            return PageImageController(position: position, order: order, pieces: [.init(page: page, half: half)],
+                                       alignment: alignment(forLeafAt: order), model: model)
+        case .blank:
+            return PageImageController(position: position, order: order, pieces: [], alignment: .center, model: model)
         }
     }
 
-    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
-        super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.showCurrentIfStale() }
+    /// In an open book each page leans toward the spine; the left leaf sits at an even index.
+    private func alignment(forLeafAt order: Int) -> PageImageController.Alignment {
+        guard isSpread else { return .center }
+        return order.isMultiple(of: 2) ? .trailing : .leading
     }
 
-    /// Page curl asks this on rotation. One controller per screen (a spread is one controller),
-    /// so the spine stays at the edge and the current screen is set again for the new grouping.
+    /// Shows the current position again after pages were regrouped or measured.
+    func reload() {
+        guard isViewLoaded, isSpread == model.isLandscape || !isBook else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.rebuildLeaves()
+            self.view.setNeedsLayout()
+            self.pageVC.setViewControllers(self.controllers(for: self.model.positionIndex), direction: .forward, animated: false)
+        }
+    }
+
+    /// Page curl asks this when the iPhone turns. This controller is replaced for the new
+    /// orientation, so it keeps its own spine and pages until then.
     func pageViewController(_ pvc: UIPageViewController, spineLocationFor orientation: UIInterfaceOrientation) -> UIPageViewController.SpineLocation {
-        pvc.setViewControllers([makePage(model.positionIndex)], direction: .forward, animated: false)
-        pvc.isDoubleSided = false
-        return .min
+        guard isBook else { return .min }
+        pvc.setViewControllers(controllers(for: model.positionIndex), direction: .forward, animated: false)
+        pvc.isDoubleSided = isSpread
+        return spine
     }
 
     func go(to position: Int, animated: Bool) {
         guard position >= 0, position <= model.positions.count else { return }
-        let forward = position > model.positionIndex
-        let direction: UIPageViewController.NavigationDirection = (forward != model.isRTL) ? .forward : .reverse
-        pageVC.setViewControllers([makePage(position)], direction: direction, animated: animated) { [weak self] _ in
+        let readingForward = position > model.positionIndex
+        let direction: UIPageViewController.NavigationDirection = (readingForward != reversedOrder) ? .forward : .reverse
+        pageVC.setViewControllers(controllers(for: position), direction: direction, animated: animated) { [weak self] _ in
             self?.model.didShow(position: position)
         }
         if !animated { model.didShow(position: position) }
     }
 
-    func makePage(_ position: Int) -> UIViewController {
-        if position >= model.positions.count {
-            let host = PositionedHost(rootView: AnyView(EndCardView(model: model)))
-            host.position = position
-            host.view.backgroundColor = .black
-            return host
-        }
-        let pages = model.positions[position]
-        return PageImageController(position: position, pages: model.isRTL ? pages.reversed() : pages, model: model)
-    }
-
-    private func position(of vc: UIViewController) -> Int? {
-        (vc as? PageImageController)?.position ?? (vc as? PositionedHost)?.position
-    }
-
     // MARK: Data source
 
     func pageViewController(_ pvc: UIPageViewController, viewControllerBefore vc: UIViewController) -> UIViewController? {
-        guard let p = position(of: vc) else { return nil }
-        return neighbour(p, forward: model.isRTL)
+        guard let leaf = vc as? BookLeaf else { return nil }
+        return neighbour(of: leaf, step: -1)
     }
 
     func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
-        guard let p = position(of: vc) else { return nil }
-        return neighbour(p, forward: !model.isRTL)
+        guard let leaf = vc as? BookLeaf else { return nil }
+        return neighbour(of: leaf, step: 1)
     }
 
-    private func neighbour(_ p: Int, forward: Bool) -> UIViewController? {
-        let target = p + (forward ? 1 : -1)
-        guard target >= 0, target <= model.positions.count else { return nil }
-        return makePage(target)
+    private func neighbour(of leaf: BookLeaf, step: Int) -> UIViewController? {
+        let target = leaf.order + step
+        guard leaves.indices.contains(target) else { return nil }
+        return makeLeaf(target)
     }
 
     func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
-        guard completed, let vc = pvc.viewControllers?.first, let p = position(of: vc) else { return }
-        model.didShow(position: p)
+        guard completed, let leaf = pvc.viewControllers?.first as? BookLeaf else { return }
+        model.didShow(position: leaf.position)
     }
 
     func pageViewController(_ pvc: UIPageViewController, willTransitionTo pending: [UIViewController]) {
@@ -175,18 +266,49 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // Taps on the end card's buttons belong to the card.
-        !(touch.view is UIControl) && !(pageVC.viewControllers?.first is PositionedHost)
+        !(touch.view is UIControl) && !(pageVC.viewControllers ?? []).contains { $0 is PositionedHost }
     }
 }
 
-final class PositionedHost: UIHostingController<AnyView> {
+final class PositionedHost: UIHostingController<AnyView>, BookLeaf {
     var position = 0
+    var order = 0
 }
 
-/// One screen of the reader: a zoomable page, or two side by side in a spread.
-final class PageImageController: UIViewController, UIScrollViewDelegate {
+/// The end card as a page of the book. In an open book it spans both leaves: each leaf
+/// draws the whole card and shows its own half, so the card reads as one across the spine.
+struct EndCardLeaf: View {
+    let model: ReaderModel
+    let half: BookSlot.Half?
+    let inBook: Bool
+
+    var body: some View {
+        if let half {
+            GeometryReader { geo in
+                EndCardView(model: model, inBook: inBook)
+                    .frame(width: geo.size.width * 2, height: geo.size.height)
+                    .offset(x: half == .right ? -geo.size.width : 0)
+            }
+            .clipped()
+        } else {
+            EndCardView(model: model, inBook: inBook)
+        }
+    }
+}
+
+/// One leaf of the reader: a zoomable page (or half of a wide one). Slide mode puts a whole
+/// spread on one leaf.
+final class PageImageController: UIViewController, UIScrollViewDelegate, BookLeaf {
+    struct Piece: Equatable {
+        var page: Int
+        var half: BookSlot.Half?
+    }
+    enum Alignment { case leading, center, trailing }
+
     let position: Int
-    let pages: [Int]
+    let order: Int
+    let pieces: [Piece]
+    let alignment: Alignment
     private let model: ReaderModel
     private let scrollView = UIScrollView()
     private let content = UIView()
@@ -195,9 +317,13 @@ final class PageImageController: UIViewController, UIScrollViewDelegate {
     private var analyzed = false
     private static let analyzer = ImageAnalyzer()
 
-    init(position: Int, pages: [Int], model: ReaderModel) {
+    var pages: [Int] { pieces.map(\.page) }
+
+    init(position: Int, order: Int, pieces: [Piece], alignment: Alignment, model: ReaderModel) {
         self.position = position
-        self.pages = pages
+        self.order = order
+        self.pieces = pieces
+        self.alignment = alignment
         self.model = model
         super.init(nibName: nil, bundle: nil)
     }
@@ -219,7 +345,7 @@ final class PageImageController: UIViewController, UIScrollViewDelegate {
         scrollView.backgroundColor = bg
         view.addSubview(scrollView)
         scrollView.addSubview(content)
-        for _ in pages {
+        for _ in pieces {
             let iv = UIImageView()
             iv.contentMode = .scaleAspectFit
             iv.isUserInteractionEnabled = true
@@ -241,20 +367,29 @@ final class PageImageController: UIViewController, UIScrollViewDelegate {
 
     private func loadImages() {
         guard let loader = model.loader else { return }
-        for (k, page) in pages.enumerated() {
-            if let img = loader.cached(page, maxPixel: maxPixel) {
-                imageViews[k].image = img
+        for (k, piece) in pieces.enumerated() {
+            if let img = loader.cached(piece.page, maxPixel: maxPixel) {
+                imageViews[k].image = Self.crop(img, to: piece.half)
             }
         }
         layoutImages()
         Task { [weak self] in
             guard let self else { return }
-            for (k, page) in self.pages.enumerated() where self.imageViews[k].image == nil {
-                let img = await loader.image(page, maxPixel: self.maxPixel)
-                self.imageViews[k].image = img
+            for (k, piece) in self.pieces.enumerated() where self.imageViews[k].image == nil {
+                let img = await loader.image(piece.page, maxPixel: self.maxPixel)
+                self.imageViews[k].image = img.map { Self.crop($0, to: piece.half) }
                 self.layoutImages()
             }
         }
+    }
+
+    /// One half of a wide page, for the two leaves of an open book.
+    private static func crop(_ image: UIImage, to half: BookSlot.Half?) -> UIImage {
+        guard let half, let cg = image.cgImage else { return image }
+        let w = cg.width / 2
+        let rect = CGRect(x: half == .left ? 0 : cg.width - w, y: 0, width: w, height: cg.height)
+        guard let part = cg.cropping(to: rect) else { return image }
+        return UIImage(cgImage: part, scale: image.scale, orientation: image.imageOrientation)
     }
 
     override func viewDidLayoutSubviews() {
@@ -267,26 +402,31 @@ final class PageImageController: UIViewController, UIScrollViewDelegate {
         analyzeText()
     }
 
-    /// Lays the page (or the spread) out to fit the screen, centred.
+    /// Fits the page (or the spread) in the leaf. In an open book a page leans toward the spine.
     private func layoutImages() {
         let bounds = scrollView.bounds.size
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        content.frame = CGRect(origin: .zero, size: bounds)
+        scrollView.contentSize = bounds
+        guard bounds.width > 0, bounds.height > 0, !imageViews.isEmpty else { return }
         let aspects: [CGFloat] = imageViews.map { iv in
-            guard let s = iv.image?.size, s.height > 0 else { return 0.7 }
+            guard let s = iv.image?.size, s.height > 0 else { return model.pageAspect }
             return s.width / s.height
         }
         let total = aspects.reduce(0, +)
         let height = min(bounds.height, bounds.width / total)
         let width = height * total
-        content.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
-        var x = (bounds.width - width) / 2
+        var x: CGFloat
+        switch alignment {
+        case .leading: x = 0
+        case .center: x = (bounds.width - width) / 2
+        case .trailing: x = bounds.width - width
+        }
         let y = (bounds.height - height) / 2
         for (k, iv) in imageViews.enumerated() {
             let w = height * aspects[k]
             iv.frame = CGRect(x: x, y: y, width: w, height: height)
             x += w
         }
-        scrollView.contentSize = bounds
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
