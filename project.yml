@@ -57,6 +57,11 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         UISupportsDocumentBrowser: false
         NSFaceIDUsageDescription: BookReader uses Face ID to keep 18+ series and the app private.
+        # Home servers (Komga, Kavita, OPDS) usually run on plain http: on the home network or a tailnet.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: BookReader connects to your Komga, Kavita or OPDS server on your network.
         AniListClientID: $(ANILIST_CLIENT_ID)
         NSUserActivityTypes:
           - io.github.matisse-git.bookreader.continue
