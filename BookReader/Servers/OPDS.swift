@@ -20,12 +20,15 @@ struct OPDSFeed {
 
 enum OPDSError: LocalizedError {
     case unauthorized, notOPDS, offline, http(Int)
+    /// The connection failed; carries the system's reason, which says more than "offline".
+    case network(String)
     var errorDescription: String? {
         switch self {
         case .unauthorized: "The username or password is wrong."
         case .notOPDS: "That address doesn’t serve an OPDS catalogue."
         case .offline: "The server can’t be reached. Check the address and that you’re on the same network."
         case .http(let code): "The server answered with error \(code)."
+        case .network(let reason): "The server can’t be reached: \(reason)"
         }
     }
 }
@@ -38,7 +41,11 @@ struct OPDSClient {
     /// Komga's catalogue lives under /opds/v1.2/catalog; other servers give the full address.
     static func catalogURL(for address: String, kind: ServerKind) -> URL? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.lowercased().hasPrefix("http") { text = "https://" + text }
+        if !text.lowercased().hasPrefix("http") {
+            // "host:25600" is almost always a plain-http home server; a bare name is usually behind https.
+            let hasPort = text.split(separator: "/").first?.contains(":") ?? false
+            text = (hasPort ? "http://" : "https://") + text
+        }
         while text.hasSuffix("/") { text.removeLast() }
         if kind == .komga && !text.contains("/opds") { text += "/opds/v1.2/catalog" }
         return URL(string: text)
@@ -66,7 +73,7 @@ struct OPDSClient {
         do {
             (data, response) = try await session.data(for: request(url))
         } catch {
-            throw OPDSError.offline
+            throw OPDSError.network(error.localizedDescription)
         }
         if let http = response as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 { throw OPDSError.unauthorized }
@@ -89,7 +96,7 @@ struct OPDSClient {
         do {
             (temp, response) = try await session.download(for: request(url))
         } catch {
-            throw OPDSError.offline
+            throw OPDSError.network(error.localizedDescription)
         }
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 { throw OPDSError.http(http.statusCode) }
         var name = response.suggestedFilename ?? entry.title

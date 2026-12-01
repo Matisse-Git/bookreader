@@ -156,5 +156,6 @@ final class OPDSParserTests: XCTestCase {
         XCTAssertEqual(feed.entries[1].author, "Mio Hara")
         XCTAssertNotNil(feed.nextURL)
         XCTAssertEqual(OPDSClient.catalogURL(for: "books.home.arpa/", kind: .komga)?.absoluteString, "https://books.home.arpa/opds/v1.2/catalog")
+        XCTAssertEqual(OPDSClient.catalogURL(for: "gaming-desktop:25600", kind: .komga)?.absoluteString, "http://gaming-desktop:25600/opds/v1.2/catalog")
     }
 }
