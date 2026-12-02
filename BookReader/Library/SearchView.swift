@@ -7,6 +7,8 @@ struct SearchView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @Environment(AppLock.self) private var lock
+    @Environment(AniListShelf.self) private var shelf
+    @Environment(HomeServerService.self) private var home
     @State private var text = ""
     @State private var scope: Scope = .all
 
@@ -41,6 +43,20 @@ struct SearchView: View {
         }
     }
 
+    /// AniList series that aren't in either library, matching the search.
+    private var missingHits: [ShelfEntry] {
+        let q = TitleMatcher.normalize(text)
+        guard !q.isEmpty else { return [] }
+        let owned = Set(allSeries.filter { !$0.volumes.isEmpty }.compactMap(\.anilistID))
+        return shelf.missing(owned: owned).filter { e in
+            if settings.adultMode == .hide && e.isAdult && !lock.adultUnlocked { return false }
+            return e.media.allTitles.contains { TitleMatcher.normalize($0).contains(q) }
+        }
+    }
+
+    /// Missing series open in the library being shown.
+    private var inServer: Bool { home.isPaired && settings.librarySource == .server }
+
     private var volumeHits: [Volume] {
         let q = TitleMatcher.normalize(text)
         guard !q.isEmpty else { return [] }
@@ -66,6 +82,22 @@ struct SearchView: View {
                 Section("Series") {
                     ForEach(seriesHits) { hit in
                         SeriesRow(series: hit.series, detail: hit.detail)
+                    }
+                }
+            }
+            if scope == .all || scope == .series, !missingHits.isEmpty {
+                Section("On your AniList, not in a library") {
+                    ForEach(missingHits) { e in
+                        NavigationLink(value: MissingSeriesRoute(mediaID: e.id, server: inServer)) {
+                            HStack(spacing: 12) {
+                                CoverView(urls: e.media.coverURL.map { [$0] } ?? [], title: e.title(settings.titleLanguage), width: 40, greyed: true,
+                                          blurred: e.isAdult && settings.adultMode == .blur && !lock.adultUnlocked, cornerRadius: 4)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(e.title(settings.titleLanguage)).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                    Text(e.listLabel).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -103,7 +135,7 @@ struct SearchView: View {
                     }
                 }
             }
-            if !text.isEmpty && seriesHits.isEmpty && fileHits.isEmpty {
+            if !text.isEmpty && seriesHits.isEmpty && fileHits.isEmpty && missingHits.isEmpty {
                 ContentUnavailableView.search(text: text)
                     .listRowBackground(Color.clear)
             }

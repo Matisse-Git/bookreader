@@ -20,12 +20,30 @@ struct LibraryView: View {
     @Environment(MetadataService.self) private var metadata
     @Environment(AppLock.self) private var lock
     @Environment(HomeServerService.self) private var home
+    @Environment(AniListShelf.self) private var shelf
     @Query(sort: \Series.addedAt, order: .reverse) private var everySeries: [Series]
     @Query(sort: \LibraryCollection.createdAt) private var collections: [LibraryCollection]
     @AppStorage("librarySort") private var sortRaw = LibrarySort.recentlyRead.rawValue
     @State private var status: ReadingStatus?
     @State private var collectionID: UUID?
     @State private var removing: Series?
+    @State private var ownership: Ownership = .all
+    @State private var linking: ShelfEntry?
+
+    /// Owned series, AniList series missing from this library, or both.
+    enum Ownership: Hashable { case all, owned, missing }
+
+    /// A tile in the grid.
+    private enum Item: Identifiable {
+        case series(Series)
+        case missing(ShelfEntry)
+        var id: String {
+            switch self {
+            case .series(let s): "s-\(s.id.uuidString)"
+            case .missing(let e): "a-\(e.id)"
+            }
+        }
+    }
 
     private var sort: LibrarySort { LibrarySort(rawValue: sortRaw) ?? .recentlyRead }
 
@@ -49,6 +67,27 @@ struct LibraryView: View {
             list.sort { $0.addedAt > $1.addedAt }
         }
         return list
+    }
+
+    /// AniList series that aren't in this library, under the same status filter. None inside a collection.
+    private var missingSeries: [ShelfEntry] {
+        guard collectionID == nil else { return [] }
+        let owned = Set(allSeries.filter { !$0.volumes.isEmpty }.compactMap(\.anilistID))
+        var list = shelf.missing(owned: owned)
+        if settings.adultMode == .hide && !lock.adultUnlocked { list = list.filter { !$0.isAdult } }
+        if let status { list = list.filter { $0.readingStatus == status } }
+        return list.sorted { $0.title(settings.titleLanguage).localizedStandardCompare($1.title(settings.titleLanguage)) == .orderedAscending }
+    }
+
+    /// The grid: under Title everything is alphabetical; under the date sorts, missing series come after.
+    private var items: [Item] {
+        let owned = ownership == .missing ? [] : shownSeries
+        let missing = ownership == .owned ? [] : missingSeries
+        guard sort == .title else { return owned.map(Item.series) + missing.map(Item.missing) }
+        let lang = settings.titleLanguage
+        var merged: [(String, Item)] = owned.map { ($0.title(lang), .series($0)) } + missing.map { ($0.title(lang), .missing($0)) }
+        merged.sort { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
+        return merged.map(\.1)
     }
 
     private var continueSeries: Series? {
@@ -75,13 +114,18 @@ struct LibraryView: View {
         .navigationTitle("Library")
         .toolbar { toolbar }
         .removeSeriesDialog($removing)
+        .sheet(item: $linking) { entry in
+            LinkSeriesSheet(entry: entry, server: isServer)
+        }
         .refreshable {
+            async let list: Void = shelf.refresh(force: true)
             if isServer {
                 if home.isOnline { await home.sync() } else { home.retry() }
             } else {
                 importer.scanDocuments()
                 importer.scanWatchedFolder()
             }
+            await list
         }
     }
 
@@ -116,15 +160,31 @@ struct LibraryView: View {
                         Text(sort.label).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+                if !missingSeries.isEmpty {
+                    Picker("Show", selection: $ownership) {
+                        Text("All \(shownSeries.count + missingSeries.count)").tag(Ownership.all)
+                        Text("Owned \(shownSeries.count)").tag(Ownership.owned)
+                        Text("Missing \(missingSeries.count)").tag(Ownership.missing)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 14, alignment: .top)], spacing: 20) {
-                    ForEach(shownSeries) { series in
-                        SeriesTile(series: series)
-                            .contextMenu {
-                                SeriesMenuItems(series: series) { removing = series }
-                            }
+                    ForEach(items) { item in
+                        switch item {
+                        case .series(let series):
+                            SeriesTile(series: series)
+                                .contextMenu {
+                                    SeriesMenuItems(series: series) { removing = series }
+                                }
+                        case .missing(let entry):
+                            MissingSeriesTile(entry: entry, server: isServer)
+                                .contextMenu {
+                                    MissingSeriesMenuItems(entry: entry) { linking = entry }
+                                }
+                        }
                     }
                 }
-                if shownSeries.isEmpty {
+                if items.isEmpty {
                     Text(emptyText)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -136,17 +196,18 @@ struct LibraryView: View {
     }
 
     private var emptyText: String {
+        if ownership == .missing { return "Everything on your AniList list is in this library." }
         if let status { return "No series are \(status.label.lowercased())." }
         if isServer {
             if home.isSyncing || home.connection == .connecting { return "Loading your server library…" }
-            return "No series on \(home.serverName) yet. Add folders to its book folder on the PC, or upload with +."
+            return "No series on \(home.serverName) yet. Add folders to its book folder on the PC."
         }
         return home.isPaired ? "Nothing on this \(home.deviceKind). Series you import here stay on it." : "Nothing here yet."
     }
 
     private var header: String {
         if let collectionID, let c = collections.first(where: { $0.id == collectionID }) { return c.name }
-        if let status { return "\(status.label) · \(shownSeries.count)" }
+        if let status { return "\(status.label) · \(ownership == .missing ? missingSeries.count : shownSeries.count)" }
         return "All Series"
     }
 
@@ -154,12 +215,16 @@ struct LibraryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Chip(title: "All", isOn: status == nil) { status = nil }
-                ForEach(ReadingStatus.allCases.filter { $0 != .dropped || allSeries.contains { $0.readingStatus == .dropped } }) { s in
+                ForEach(ReadingStatus.allCases.filter { $0 != .dropped || hasDropped }) { s in
                     Chip(title: s.label, isOn: status == s) { status = (status == s ? nil : s) }
                 }
             }
         }
         .scrollClipDisabled()
+    }
+
+    private var hasDropped: Bool {
+        allSeries.contains { $0.readingStatus == .dropped } || (settings.showMissingAniList && shelf.entries.contains { $0.readingStatus == .dropped })
     }
 
     private var collectionsRow: some View {
@@ -211,16 +276,17 @@ struct LibraryView: View {
         }
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                router.importToServer = isServer
-                router.showImporter = true
-            } label: {
-                Label(isServer ? "Upload to \(home.serverName)" : "Import files", systemImage: "plus")
+        if !isServer {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    router.importToServer = false
+                    router.showImporter = true
+                } label: {
+                    Label("Import files", systemImage: "plus")
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
             }
-            .disabled(isServer && !home.isOnline)
-            .buttonStyle(.glassProminent)
-            .tint(Theme.accent)
         }
     }
 }

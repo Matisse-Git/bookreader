@@ -34,6 +34,7 @@ struct MeResponse: Decodable {
         var updateAvailable: String?
         var lan: [String]
         var tailscale: String?
+        var root: String?
     }
     var deviceId: Int
     var deviceName: String
@@ -124,6 +125,13 @@ struct SyncPayload: Decodable {
     var seriesState: [SeriesState]
     var bookmarks: [Bookmark]
     var sessions: [Session]
+    /// AniList entries hidden from the Library ("Don't Show in Library"). Servers before 0.1.3 don't send it.
+    var anilistHidden: [HiddenEntry]?
+
+    struct HiddenEntry: Decodable {
+        var mediaId: Int
+        var hidden: Bool
+    }
 }
 
 /// A line from /api/v1/events.
@@ -251,6 +259,10 @@ struct ServerClient: Sendable {
             "status": status as Any? ?? NSNull(), "score": score as Any? ?? NSNull(),
             "readingMode": readingMode as Any? ?? NSNull(), "updated": updated,
         ]))
+    }
+
+    func putHidden(mediaID: Int, hidden: Bool) async throws {
+        try await send(request("api/v1/anilist/hidden/\(mediaID)", method: "PUT", json: ["hidden": hidden]))
     }
 
     func putBookmark(id: String, volume: Int, page: Int, deleted: Bool, updated: Int64) async throws {

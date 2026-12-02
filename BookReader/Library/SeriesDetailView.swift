@@ -16,6 +16,7 @@ struct SeriesDetailView: View {
     @State private var filter: Filter = .all
     @State private var removing: Series?
     @State private var addingNumber: Int?
+    @State private var pcNote: PCPathNote?
     @State private var problemVolume: Volume?
     @State private var showFullSummary = false
 
@@ -91,17 +92,12 @@ struct SeriesDetailView: View {
         .removeSeriesDialog($removing) { dismiss() }
         .fileImporter(isPresented: Binding(get: { addingNumber != nil }, set: { if !$0 { addingNumber = nil } }),
                       allowedContentTypes: ImportTypes.all) { result in
-            if case .success(let url) = result, let n = addingNumber {
-                if series.isRemote {
-                    // Into the series folder on the PC; the server reads the number from the file name.
-                    let library = home.server.flatMap { s in zip(s.libraryIDs, s.libraries).first { $0.0 == series.remoteLibraryID }?.1 }
-                    home.upload([url], library: library ?? "Manga", series: series.fileTitle)
-                } else {
-                    importer.importVolume(url, into: series, number: n)
-                }
+            if case .success(let url) = result, let n = addingNumber, !series.isRemote {
+                importer.importVolume(url, into: series, number: n)
             }
             addingNumber = nil
         }
+        .pcPathAlert($pcNote)
         .alert(problemTitle, isPresented: Binding(get: { problemVolume != nil }, set: { if !$0 { problemVolume = nil } }), presenting: problemVolume) { volume in
             Button("OK", role: .cancel) {}
             if !volume.isRemote {
@@ -203,8 +199,14 @@ struct SeriesDetailView: View {
                             if v.problem != nil { problemVolume = v } else { router.open(v) }
                         }
                     case .missing(let n):
-                        MissingVolumeTile(number: n, coverURL: series.volumeCovers[String(n)], seriesTitle: title) {
-                            addingNumber = n
+                        MissingVolumeTile(number: n, coverURL: series.volumeCovers[String(n)], seriesTitle: title, canAdd: !series.isRemote) {
+                            if series.isRemote {
+                                // Files for the server are added on the PC.
+                                pcNote = MissingSeriesActions.note(volume: n, folder: series.fileTitle,
+                                                                   library: home.libraryName(series.remoteLibraryID), home: home)
+                            } else {
+                                addingNumber = n
+                            }
                         }
                     }
                 }
@@ -365,11 +367,13 @@ struct VolumeTile: View {
     }
 }
 
-/// A volume that exists but isn't in the library: its own cover greyed, with a plus to add the file.
+/// A volume that exists but isn't in the library: its own cover greyed, with a plus to add the file
+/// (on this device; for the Home Server, files are added on the PC).
 struct MissingVolumeTile: View {
     var number: Int
     var coverURL: String?
     var seriesTitle: String
+    var canAdd = true
     var action: () -> Void
 
     var body: some View {
@@ -377,19 +381,21 @@ struct MissingVolumeTile: View {
             VStack(alignment: .leading, spacing: 6) {
                 CoverView(urls: coverURL.flatMap(URL.init(string:)).map { [$0] } ?? [], title: "\(seriesTitle)\nVol. \(number)", greyed: true)
                     .overlay {
-                        Image(systemName: "plus")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .glassEffect(.regular.interactive(), in: Circle())
+                        if canAdd {
+                            Image(systemName: "plus")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 40, height: 40)
+                                .glassEffect(.regular.interactive(), in: Circle())
+                        }
                     }
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Vol. \(number)").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    Text("Not in library").font(.system(size: 12)).foregroundStyle(.tertiary)
+                    Text(canAdd ? "Not in library" : "Not on server").font(.system(size: 12)).foregroundStyle(.tertiary)
                 }
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Volume \(number), not in library. Add")
+        .accessibilityLabel(canAdd ? "Volume \(number), not in library. Add" : "Volume \(number), not on the server")
     }
 }

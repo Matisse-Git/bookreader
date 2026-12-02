@@ -21,6 +21,7 @@ struct BookReaderApp: App {
                 .environment(env.account)
                 .environment(env.sync)
                 .environment(env.home)
+                .environment(env.shelf)
                 .environment(env.lock)
                 .modelContainer(env.container)
                 .tint(Theme.accent)

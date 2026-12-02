@@ -389,6 +389,8 @@ final class HomeServer {
     var lastSyncAt: Date?
     /// Server library ids, in the same order as `libraries`.
     var libraryIDs: [Int] = []
+    /// The book folder on the PC (each library is a folder in it), to say where missing files go.
+    var rootPath: String?
 
     init(name: String, kind: ServerKind, address: String, username: String) {
         self.id = UUID()

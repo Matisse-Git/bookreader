@@ -168,6 +168,18 @@ final class ImportManager {
         }
     }
 
+    /// Adds files to a series, whatever their names say ("Add Files" on a missing AniList series).
+    func importFiles(_ urls: [URL], into series: Series) {
+        let seriesID = series.id
+        Task {
+            var copied: [(URL, String)] = []
+            for url in urls {
+                if let dest = await Self.copyIn(url) { copied.append((dest, url.lastPathComponent)) }
+            }
+            enqueue(copied, source: "Files", showSheet: copied.count > 3, forcedSeries: seriesID)
+        }
+    }
+
     /// A book downloaded from a home server, already in Documents.
     func importDownloaded(_ url: URL, source: String) {
         enqueue([(url, url.lastPathComponent)], source: source, showSheet: false)

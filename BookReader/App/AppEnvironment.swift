@@ -64,6 +64,7 @@ final class AppEnvironment {
     let account: AniListAccount
     let sync: SyncService
     let home: HomeServerService
+    let shelf: AniListShelf
     let lock = AppLock()
 
     init() {
@@ -93,7 +94,13 @@ final class AppEnvironment {
         sync.homeServer = home
         metadata.homeServer = home
         home.metadata = metadata
-        account.onTokenChange = { [weak home] token in home?.handOverAniList(token: token) }
+        shelf = AniListShelf(account: account, settings: settings)
+        shelf.home = home
+        home.shelf = shelf
+        account.onTokenChange = { [weak home, weak shelf] token in
+            home?.handOverAniList(token: token)
+            Task { await shelf?.refresh(force: true) }
+        }
         lock.isLocked = settings.appRequiresFaceID && !Self.isDemo
         if Self.isDemo {
             DemoLibrary.seed(container.mainContext, settings: settings)
@@ -123,6 +130,7 @@ final class AppEnvironment {
         Task {
             await metadata.retryPending()
             await sync.syncIfNeeded()
+            await shelf.refresh()
         }
     }
 

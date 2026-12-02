@@ -134,6 +134,9 @@ extension View {
         navigationDestination(for: UUID.self) { id in
             SeriesDestination(id: id)
         }
+        .navigationDestination(for: MissingSeriesRoute.self) { route in
+            MissingSeriesView(route: route)
+        }
         .navigationDestination(for: StatsRoute.self) { _ in
             StatsView()
         }

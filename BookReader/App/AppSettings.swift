@@ -67,6 +67,10 @@ final class AppSettings {
     var mangaDexCovers: Bool = AppSettings.store.object(forKey: "mangaDexCovers") as? Bool ?? true {
         didSet { Self.store.set(mangaDexCovers, forKey: "mangaDexCovers") }
     }
+    /// Manga on the AniList list that aren't in a library show there greyed.
+    var showMissingAniList: Bool = AppSettings.store.object(forKey: "showMissingAniList") as? Bool ?? true {
+        didSet { Self.store.set(showMissingAniList, forKey: "showMissingAniList") }
+    }
     var metadataUpdatedAt: Date? = AppSettings.store.object(forKey: "metadataUpdatedAt") as? Date {
         didSet { Self.store.set(metadataUpdatedAt, forKey: "metadataUpdatedAt") }
     }

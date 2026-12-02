@@ -255,6 +255,51 @@ actor AniListClient {
         return out
     }
 
+    private struct FullListResult: Decodable {
+        struct ListCollection: Decodable {
+            struct Entry: Decodable {
+                var status: String?
+                var progressVolumes: Int?
+                var media: AniListMedia?
+            }
+            struct List: Decodable { var entries: [Entry]? }
+            var lists: [List]?
+            var hasNextChunk: Bool?
+        }
+        var MediaListCollection: ListCollection?
+    }
+
+    /// Every manga on the person's list with what the Library needs to show it (title, cover, volumes).
+    func fullList(userID: Int, token: String) async throws -> [ShelfEntry] {
+        let query = """
+        query ($userId: Int, $chunk: Int) {
+          MediaListCollection(userId: $userId, type: MANGA, chunk: $chunk, perChunk: 500) {
+            hasNextChunk
+            lists { entries { status progressVolumes media {
+              id title { romaji english native } synonyms format status volumes chapters startDate { year }
+              coverImage { extraLarge large color } genres averageScore isAdult
+            } } }
+          }
+        }
+        """
+        var out: [ShelfEntry] = []
+        var seen: Set<Int> = []
+        var chunk = 1
+        while chunk <= 20 {
+            let result = try await sendRetrying(query, variables: ["userId": userID, "chunk": chunk], token: token, as: FullListResult.self)
+            // An entry can be in a custom list too; keep the first.
+            for list in result.MediaListCollection?.lists ?? [] {
+                for e in list.entries ?? [] {
+                    guard let media = e.media, seen.insert(media.id).inserted else { continue }
+                    out.append(ShelfEntry(media: media, status: e.status ?? "PLANNING", progressVolumes: e.progressVolumes))
+                }
+            }
+            guard result.MediaListCollection?.hasNextChunk == true else { break }
+            chunk += 1
+        }
+        return out
+    }
+
     private struct SaveResult: Decodable {
         struct Entry: Decodable { var id: Int }
         var SaveMediaListEntry: Entry?

@@ -59,6 +59,8 @@ final class HomeServerService {
     private var connectTask: Task<Void, Never>?
     /// Volume covers come from MangaDex, looked up here like for files on this device.
     @ObservationIgnored weak var metadata: MetadataService?
+    /// The AniList list; its hidden entries are kept on the server.
+    @ObservationIgnored weak var shelf: AniListShelf?
     @ObservationIgnored private var coversTried: Set<Int> = []
 
     init(container: ModelContainer, settings: AppSettings, router: AppRouter) {
@@ -237,6 +239,7 @@ final class HomeServerService {
         if let ts = me.server.tailscale { s.tailscaleAddress = ts }
         updateAvailable = me.server.updateAvailable
         s.deviceID = me.deviceId
+        if let root = me.server.root { s.rootPath = root }
         try? context.save()
     }
 
@@ -512,6 +515,9 @@ final class HomeServerService {
                 context.insert(r)
             }
         }
+        // AniList entries hidden from the Library
+        if let hidden = p.anilistHidden { shelf?.applyServer(hidden, full: p.full) }
+
         s.lastSeq = p.seq
     }
 
@@ -564,6 +570,29 @@ final class HomeServerService {
     // MARK: - Sending changes
 
     /// Called after progress or status changes; sends them shortly after (or when back online).
+    /// "Don't Show in Library" changed: send it soon.
+    func hiddenChanged() {
+        scheduleFlush(after: 0.5)
+    }
+
+    /// Where a series' folder is on the PC (D:\BookServer\Manga\Berserk), when the server said where its book folder is.
+    func pcPath(library: String?, folder: String) -> String? {
+        guard var root = server?.rootPath, !root.isEmpty else { return nil }
+        while root.hasSuffix("\\") || root.hasSuffix("/") { root.removeLast() }
+        return ([root] + [library, folder].compactMap { $0 }).joined(separator: "\\")
+    }
+
+    func libraryName(_ id: Int?) -> String? {
+        guard let id, let s = server else { return nil }
+        return zip(s.libraryIDs, s.libraries).first { $0.0 == id }?.1
+    }
+
+    /// The library a new series would most likely go in: one called Manga, else the first.
+    var defaultLibrary: String? {
+        guard let s = server else { return nil }
+        return s.libraries.first { $0.localizedCaseInsensitiveCompare("Manga") == .orderedSame } ?? s.libraries.first
+    }
+
     func changed(_ series: Series) {
         guard series.isRemote else { return }
         if series.syncedState != Self.stateKey(series) {
@@ -604,6 +633,15 @@ final class HomeServerService {
         guard let c = client, let s = server, !flushing else { return }
         flushing = true
         defer { flushing = false }
+        for (id, value) in shelf?.pending ?? [:] {
+            do {
+                try await c.putHidden(mediaID: id, hidden: value)
+                shelf?.sent(id, value: value)
+            } catch {
+                // A server before 0.1.3 doesn't know the list: it stays on this device.
+                if (error as? ServerError)?.status == 404 { shelf?.sent(id, value: value) } else { noteFailure(error); return }
+            }
+        }
         let sid = s.id
         let volumes = (try? context.fetch(FetchDescriptor<Volume>(predicate: #Predicate { $0.serverID == sid }))) ?? []
         let openID = router.readingVolume?.id

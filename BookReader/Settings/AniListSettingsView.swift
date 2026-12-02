@@ -6,6 +6,7 @@ struct AniListSettingsView: View {
     @Environment(AniListAccount.self) private var account
     @Environment(SyncService.self) private var sync
     @Environment(AppSettings.self) private var settings
+    @Environment(AniListShelf.self) private var shelf
     @Environment(\.webAuthenticationSession) private var webAuth
     @Query(sort: \SyncEvent.date, order: .reverse) private var events: [SyncEvent]
     @State private var confirmDisconnect = false
@@ -33,6 +34,18 @@ struct AniListSettingsView: View {
                     if let error = sync.lastError ?? account.lastError {
                         Text(error).font(.caption).foregroundStyle(Theme.warning)
                     }
+                }
+                Section {
+                    Toggle("Show Missing AniList Series", isOn: $settings.showMissingAniList)
+                    NavigationLink {
+                        HiddenFromLibraryView()
+                    } label: {
+                        LabeledContent("Hidden from Library", value: shelf.hidden.isEmpty ? "None" : "\(shelf.hidden.count)")
+                    }
+                } header: {
+                    Text("Library")
+                } footer: {
+                    Text("Manga on your AniList list that aren’t in a library show there greyed, so you can see what’s missing.")
                 }
                 Section("What syncs") {
                     Toggle("Volumes Read", isOn: $settings.syncVolumes)
