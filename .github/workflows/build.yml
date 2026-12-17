@@ -15,15 +15,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
-    timeout-minutes: 60
+    # Xcode 27.1 or later is needed for iPhone Duo (vertical bars, fold-aware layout); it lives on its own image.
+    runs-on: xcode-27
+    timeout-minutes: 90
     env:
       DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.6.app && xcodebuild -version
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
 
       - name: Generate the Xcode project
         run: |
@@ -53,20 +54,23 @@ jobs:
           path: build/BookReader.ipa
           if-no-files-found: error
 
-      - name: Boot the simulator in dark mode
+      - name: Boot the simulators in dark mode
         run: |
           # The design boards are dark, so screenshots are taken in dark appearance to compare like for like.
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          runtimes = json.load(sys.stdin)["devices"]
-          ios = sorted((k for k in runtimes if "iOS" in k), key=lambda k: [int(x) for x in k.rsplit("iOS-", 1)[1].split("-")])
-          print(next(d["udid"] for k in reversed(ios) for d in runtimes[k] if d["name"] == "iPhone 17"))')
-          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID"
-          xcrun simctl ui "$UDID" appearance dark
+          # Each name's last entry is on the newest runtime.
+          xcrun simctl list devices available | tee build/devices.txt
+          pick() { grep -E "^ +$1 \(" build/devices.txt | tail -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'; }
+          SIM_UDID=$(pick "iPhone 17")
+          DUO_UDID=$(pick "iPhone Duo")
+          echo "iPhone 17: $SIM_UDID  iPhone Duo: $DUO_UDID"
+          echo "SIM_UDID=$SIM_UDID" >> "$GITHUB_ENV"
+          echo "DUO_UDID=$DUO_UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID"
+          xcrun simctl ui "$SIM_UDID" appearance dark
 
       - name: Run tests and take screenshots
+        timeout-minutes: 25
         run: |
           set -o pipefail
           xcodebuild test \
@@ -74,14 +78,47 @@ jobs:
             -resultBundlePath build/Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | xcbeautify --renderer github-actions
 
+      - name: Find ways to fold the Duo simulator
+        if: always() && env.DUO_UDID != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          xcrun simctl shutdown "$SIM_UDID" || true
+          xcrun simctl boot "$DUO_UDID" || true
+          xcrun simctl bootstatus "$DUO_UDID"
+          xcrun simctl ui "$DUO_UDID" appearance dark
+          mkdir -p build/screenshots
+          {
+            echo "== simctl ui"; xcrun simctl ui 2>&1 || true
+            echo "== simctl help ui"; xcrun simctl help ui 2>&1 || true
+            echo "== simctl io"; xcrun simctl help io 2>&1 || true
+            echo "== XCTest headers"
+            DEV="$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer"
+            grep -rn -i "hinge\|posture\|fold\|DeviceDisplay\|innerDisplay\|outerDisplay" "$DEV/Library/Frameworks/XCTest.framework" "$DEV/Library/Frameworks/XCUIAutomation.framework" "$DEV/Library/PrivateFrameworks" 2>/dev/null | grep -v "^Binary" | head -80
+          } > build/screenshots/duo-fold-api.txt 2>&1
+
+      - name: Take iPhone Duo screenshots
+        if: always() && env.DUO_UDID != ''
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project BookReader.xcodeproj -scheme BookReader -destination "id=$DUO_UDID" \
+            -only-testing:BookReaderUITests/ScreenshotTests \
+            -resultBundlePath build/Duo.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | xcbeautify --renderer github-actions
+
       - name: Export screenshots
         if: always()
         run: |
-          if [ -d build/Tests.xcresult ]; then
-            mkdir -p build/raw build/screenshots
-            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/raw || true
-            python3 .github/scripts/name_screenshots.py build/raw build/screenshots || true
-          fi
+          for r in Tests Duo; do
+            if [ -d build/$r.xcresult ]; then
+              mkdir -p build/raw-$r build/screenshots/$r
+              xcrun xcresulttool export attachments --path build/$r.xcresult --output-path build/raw-$r || true
+              python3 .github/scripts/name_screenshots.py build/raw-$r build/screenshots/$r || true
+            fi
+          done
 
       - uses: actions/upload-artifact@v4
         if: always()

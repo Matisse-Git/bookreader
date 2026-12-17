@@ -1,118 +1,25 @@
 import SwiftData
 import SwiftUI
 
+/// Settings. On iPhone and the Duo's outer screen it's one list with pages pushed from it. On the Duo's open
+/// inner screen (and a landscape iPad) the pages are listed in the leading half and the chosen one shows in
+/// the trailing half, as in a split view; pages further down (Downloads, OPDS Catalogues) are still pushed.
 struct SettingsView: View {
-    @Environment(AppSettings.self) private var settings
-    @Environment(MetadataService.self) private var metadata
     @Environment(ImportManager.self) private var importer
-    @Environment(AniListAccount.self) private var account
-    @Environment(HomeServerService.self) private var home
     @State private var pickingFolder = false
+    @State private var page: SettingsPage = .homeServer
 
     var body: some View {
-        @Bindable var settings = settings
-        List {
-            Section {
-                NavigationLink {
-                    HomeServerSettingsView()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "server.rack")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 30, height: 30)
-                            .background(Theme.accent.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(home.isPaired ? home.serverName : "Home Server")
-                            Text(homeDetail).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-
-            Section("Library") {
-                Picker("Title Language", selection: $settings.titleLanguage) {
-                    ForEach(TitleLanguage.allCases) { Text($0.label).tag($0) }
-                }
-                Toggle("Romaji Subtitle", isOn: $settings.showRomajiSubtitle)
-                Button {
-                    pickingFolder = true
-                } label: {
-                    LabeledContent("Watched Folder", value: settings.watchedFolderName ?? "None")
-                }
-                .foregroundStyle(.primary)
-                .contextMenu {
-                    if settings.watchedFolderBookmark != nil {
-                        Button("Stop Watching", role: .destructive) {
-                            settings.watchedFolderBookmark = nil
-                            settings.watchedFolderName = nil
-                        }
-                    }
-                }
-                VStack(alignment: .leading) {
-                    LabeledContent("Auto-match Above", value: "\(Int(settings.autoMatchThreshold * 100))%")
-                    Slider(value: $settings.autoMatchThreshold, in: 0.6...0.98, step: 0.01)
-                }
-            }
-
-            Section {
-                NavigationLink {
-                    AniListSettingsView()
-                } label: {
-                    SettingsIconRow(letter: "A", color: Color(red: 0.01, green: 0.66, blue: 0.98),
-                                    title: account.isConnected ? (account.viewer?.name ?? "AniList Account") : "Connect AniList Account",
-                                    detail: account.isConnected ? "Syncing reading progress" : "Sync volumes read, status and score")
-                }
-                Toggle(isOn: $settings.mangaDexCovers) {
-                    SettingsIconRow(letter: "M", color: Color(red: 1, green: 0.4, blue: 0.25),
-                                    title: "Volume Covers from MangaDex", detail: "Covers and volumes out so far")
-                }
-                .accessibilityLabel("Volume covers from MangaDex")
-                Button {
-                    Task { await metadata.refreshAll() }
-                } label: {
-                    HStack {
-                        Text("Refresh All Metadata")
-                        Spacer()
-                        if metadata.isRefreshing { ProgressView() } else {
-                            Text(settings.metadataUpdatedAt.map { "Updated \($0.relativeShort.lowercased())" } ?? "").foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            } header: {
-                Text("Metadata")
-            } footer: {
-                Text(home.isPaired
-                     ? "Only series titles are sent to AniList and MangaDex. Your Home Server matches its own series and keeps your AniList list up to date."
-                     : "Only series titles are sent to AniList and MangaDex. Your files never leave this iPhone.")
-            }
-
-            Section("Reader defaults") {
-                Picker("Reading Direction", selection: $settings.readingDirection) {
-                    ForEach(ReadingDirection.allCases) { Text($0.label).tag($0) }
-                }
-                Picker("Page Turn", selection: $settings.pageTurn) {
-                    ForEach(PageTurnStyle.allCases) { Text($0.label).tag($0) }
-                }
-                HStack {
-                    Text("Background")
-                    Spacer()
-                    BackgroundSwatches(selection: $settings.readerBackground)
-                }
-                Toggle("Keep Screen Awake", isOn: $settings.keepScreenAwake)
-                Toggle("Look Up Text on Pages", isOn: $settings.liveTextLookUp)
-            }
-
-            Section {
-                NavigationLink("Storage") { StorageView() }
-                NavigationLink("Privacy") { PrivacyView() }
-            }
-
-            Section {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
-            } footer: {
-                Text("Metadata from AniList and MangaDex.")
-            }
+        FoldSplit(minimumPaneWidth: 320) {
+            SettingsPageList(selection: $page)
+                // Each half draws its own heading, so the bar's title doesn't name the wrong half.
+                // Only the title goes; the bar column itself stays, as in Reading Now and Stats.
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: .title)
+        } trailing: {
+            SettingsPageDetail(page: page, pickingFolder: $pickingFolder)
+        } single: {
+            SettingsList(pickingFolder: $pickingFolder)
         }
         .navigationTitle("Settings")
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
@@ -121,14 +28,378 @@ struct SettingsView: View {
     }
 }
 
-extension SettingsView {
-    fileprivate var homeDetail: String {
-        guard home.isPaired else { return "Stream your collection from a PC" }
-        switch home.connection {
+/// The pages listed in the leading half on the open inner screen.
+private enum SettingsPage: String, CaseIterable, Identifiable {
+    case homeServer, aniList, library, reader, storage, privacy, about
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .homeServer: "Home Server"
+        case .aniList: "AniList"
+        case .library: "Library"
+        case .reader: "Reader"
+        case .storage: "Storage"
+        case .privacy: "Privacy"
+        case .about: "About"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .homeServer: "server.rack"
+        case .aniList: "person.crop.circle"
+        case .library: "folder"
+        case .reader: "book"
+        case .storage: "internaldrive"
+        case .privacy: "hand.raised"
+        case .about: "info.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .homeServer: Color(red: 0.35, green: 0.34, blue: 0.84)
+        case .aniList: Color(red: 0.01, green: 0.66, blue: 0.98)
+        case .library: .orange
+        case .reader: Theme.accent
+        case .storage: .gray
+        case .privacy: .blue
+        case .about: .gray
+        }
+    }
+}
+
+// MARK: - One list (iPhone, outer screen, inner portrait)
+
+private struct SettingsList: View {
+    @Binding var pickingFolder: Bool
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink {
+                    HomeServerSettingsView()
+                } label: {
+                    HomeServerSettingsRow()
+                }
+            }
+            LibrarySettingsSection(pickingFolder: $pickingFolder)
+            MetadataSettingsSection(showsAniList: true)
+            ReaderDefaultsSection()
+            Section {
+                NavigationLink("Storage") { StorageView() }
+                NavigationLink("Privacy") { PrivacyView() }
+            }
+            AboutSettingsSection()
+        }
+    }
+}
+
+private struct HomeServerSettingsRow: View {
+    @Environment(HomeServerService.self) private var home
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "server.rack")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Theme.accent.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(home.isPaired ? home.serverName : "Home Server")
+                Text(home.settingsDetail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+extension HomeServerService {
+    fileprivate var settingsDetail: String {
+        guard isPaired else { return "Stream your collection from a PC" }
+        switch connection {
         case .online(let ts): return ts ? "Connected through Tailscale" : "Connected"
         case .connecting: return "Connecting…"
         case .offline: return "Can’t be reached"
         case .none: return "Not connected"
+        }
+    }
+}
+
+private struct LibrarySettingsSection: View {
+    @Binding var pickingFolder: Bool
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Section("Library") {
+            Picker("Title Language", selection: $settings.titleLanguage) {
+                ForEach(TitleLanguage.allCases) { Text($0.label).tag($0) }
+            }
+            Toggle("Romaji Subtitle", isOn: $settings.showRomajiSubtitle)
+            Button {
+                pickingFolder = true
+            } label: {
+                LabeledContent("Watched Folder", value: settings.watchedFolderName ?? "None")
+            }
+            .foregroundStyle(.primary)
+            .contextMenu {
+                if settings.watchedFolderBookmark != nil {
+                    Button("Stop Watching", role: .destructive) {
+                        settings.watchedFolderBookmark = nil
+                        settings.watchedFolderName = nil
+                    }
+                }
+            }
+            VStack(alignment: .leading) {
+                LabeledContent("Auto-match Above", value: "\(Int(settings.autoMatchThreshold * 100))%")
+                Slider(value: $settings.autoMatchThreshold, in: 0.6...0.98, step: 0.01)
+            }
+        }
+    }
+}
+
+private struct MetadataSettingsSection: View {
+    /// The AniList row; left out on the open inner screen, where AniList has a page of its own.
+    var showsAniList: Bool
+    @Environment(AppSettings.self) private var settings
+    @Environment(MetadataService.self) private var metadata
+    @Environment(AniListAccount.self) private var account
+    @Environment(HomeServerService.self) private var home
+
+    var body: some View {
+        @Bindable var settings = settings
+        Section {
+            if showsAniList {
+                NavigationLink {
+                    AniListSettingsView()
+                } label: {
+                    SettingsIconRow(letter: "A", color: Color(red: 0.01, green: 0.66, blue: 0.98),
+                                    title: account.isConnected ? (account.viewer?.name ?? "AniList Account") : "Connect AniList Account",
+                                    detail: account.isConnected ? "Syncing reading progress" : "Sync volumes read, status and score")
+                }
+            }
+            Toggle(isOn: $settings.mangaDexCovers) {
+                SettingsIconRow(letter: "M", color: Color(red: 1, green: 0.4, blue: 0.25),
+                                title: "Volume Covers from MangaDex", detail: "Covers and volumes out so far")
+            }
+            .accessibilityLabel("Volume covers from MangaDex")
+            refreshButton
+        } header: {
+            Text("Metadata")
+        } footer: {
+            Text(footer)
+        }
+    }
+
+    private var refreshButton: some View {
+        Button {
+            Task { await metadata.refreshAll() }
+        } label: {
+            HStack {
+                Text("Refresh All Metadata")
+                Spacer()
+                if metadata.isRefreshing { ProgressView() } else {
+                    Text(settings.metadataUpdatedAt.map { "Updated \($0.relativeShort.lowercased())" } ?? "").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var footer: String {
+        if home.isPaired {
+            return "Only series titles are sent to AniList and MangaDex. Your Home Server matches its own series and keeps your AniList list up to date."
+        }
+        return "Only series titles are sent to AniList and MangaDex. Your files never leave this \(home.deviceKind)."
+    }
+}
+
+private struct ReaderDefaultsSection: View {
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        @Bindable var settings = settings
+        Section("Reader defaults") {
+            Picker("Reading Direction", selection: $settings.readingDirection) {
+                ForEach(ReadingDirection.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Page Turn", selection: $settings.pageTurn) {
+                ForEach(PageTurnStyle.allCases) { Text($0.label).tag($0) }
+            }
+            HStack {
+                Text("Background")
+                Spacer()
+                BackgroundSwatches(selection: $settings.readerBackground)
+            }
+            Toggle("Keep Screen Awake", isOn: $settings.keepScreenAwake)
+            Toggle("Look Up Text on Pages", isOn: $settings.liveTextLookUp)
+        }
+    }
+}
+
+private struct AboutSettingsSection: View {
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Version", value: version)
+        } footer: {
+            Text("Metadata from AniList and MangaDex.")
+        }
+    }
+}
+
+// MARK: - Two halves (the Duo's open inner screen, landscape iPad)
+
+/// The leading half: every page, the chosen one highlighted.
+private struct SettingsPageList: View {
+    @Binding var selection: SettingsPage
+
+    var body: some View {
+        List {
+            Section {
+                SettingsHeading(title: "Settings")
+            }
+            Section {
+                row(.homeServer)
+            }
+            Section {
+                row(.aniList)
+                row(.library)
+                row(.reader)
+            }
+            Section {
+                row(.storage)
+                row(.privacy)
+                row(.about)
+            }
+        }
+        .background(Theme.groupedBackground)
+    }
+
+    private func row(_ page: SettingsPage) -> some View {
+        SettingsPageRow(page: page, isSelected: selection == page) {
+            selection = page
+        }
+        .listRowBackground(selection == page ? Theme.accent : Theme.card)
+    }
+}
+
+private struct SettingsHeading: View {
+    var title: String
+
+    var body: some View {
+        PaneTitle(title)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 0, trailing: 4))
+    }
+}
+
+private struct SettingsPageRow: View {
+    let page: SettingsPage
+    var isSelected: Bool
+    var action: () -> Void
+    @Environment(HomeServerService.self) private var home
+    @Environment(AniListAccount.self) private var account
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                icon
+                Text(page.title)
+                    .fontWeight(isSelected ? Font.Weight.semibold : Font.Weight.regular)
+                Spacer(minLength: 8)
+                if let value {
+                    Text(value)
+                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var icon: some View {
+        Image(systemName: page.symbol)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(page.color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private var value: String? {
+        switch page {
+        case .homeServer:
+            return home.isPaired ? home.serverName : "Not set up"
+        case .aniList:
+            guard account.isConnected else { return "Not connected" }
+            return account.viewer?.name ?? "Connected"
+        case .about:
+            return Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        default:
+            return nil
+        }
+    }
+}
+
+/// The trailing half: the chosen page under its own heading.
+private struct SettingsPageDetail: View {
+    let page: SettingsPage
+    @Binding var pickingFolder: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneTitle(page.title)
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 2)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Theme.groupedBackground)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case .homeServer: HomeServerSettingsView()
+        case .aniList: AniListSettingsView()
+        case .library: LibrarySettingsPage(pickingFolder: $pickingFolder)
+        case .reader: ReaderSettingsPage()
+        case .storage: StorageView()
+        case .privacy: PrivacyView()
+        case .about: AboutSettingsPage()
+        }
+    }
+}
+
+private struct LibrarySettingsPage: View {
+    @Binding var pickingFolder: Bool
+
+    var body: some View {
+        List {
+            LibrarySettingsSection(pickingFolder: $pickingFolder)
+            MetadataSettingsSection(showsAniList: false)
+        }
+    }
+}
+
+private struct ReaderSettingsPage: View {
+    var body: some View {
+        List {
+            ReaderDefaultsSection()
+        }
+    }
+}
+
+private struct AboutSettingsPage: View {
+    var body: some View {
+        List {
+            AboutSettingsSection()
         }
     }
 }

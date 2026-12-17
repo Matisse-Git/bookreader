@@ -107,6 +107,8 @@ struct AniListSettingsView: View {
         }
         .sheet(item: $reviewing) { conflict in
             ConflictSheet(conflict: conflict)
+                .presentationDetents(conflictDetents)
+                .trailingSheet()
         }
         .onChange(of: sync.conflicts) { _, list in
             if reviewing == nil, let first = list.first { reviewing = first }
@@ -117,6 +119,13 @@ struct AniListSettingsView: View {
     }
 
     @State private var reviewing: SyncConflict?
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// A full-height card beside the bar column on the Duo's open inner screen; half height first on iPhone.
+    private var conflictDetents: Set<PresentationDetent> {
+        if sizeClass == .regular { return [.large] }
+        return [.medium, .large]
+    }
 
     private var statusLine: String {
         if let d = sync.lastSync { return "Connected · synced \(d.relativeShort.lowercased())" }
@@ -189,19 +198,21 @@ struct ConflictSheet: View {
             }
             .navigationTitle("Sync Conflict")
             .navigationBarTitleDisplayMode(.inline)
+            // The choice is a text button in the sheet; only Close goes to the bar column on the Duo.
+            .safeAreaInset(edge: .bottom) {
+                ProminentButton(title: choice ? "Use AniList" : "Keep This iPhone") {
+                    sync.resolve(conflict, useAniList: choice, always: always)
+                    dismiss()
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Label("Close", systemImage: "xmark") }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(choice ? "Use AniList" : "Keep This iPhone") {
-                        sync.resolve(conflict, useAniList: choice, always: always)
-                        dismiss()
-                    }
-                }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     private func option(_ value: Bool, title: String, badge: String?, detail: String, progress: Double) -> some View {

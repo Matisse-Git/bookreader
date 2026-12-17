@@ -10,7 +10,9 @@ import VisionKit
 /// - Landscape: an open book, two leaves around a spine in the middle. Turning lifts one page and
 ///   folds it over the spine. A wide page is split into its two halves, which lie side by side.
 ///
-/// Slide keeps one screen per position (a spread slides as one).
+/// Slide keeps one screen per position (a spread slides as one). None turns without animation.
+///
+/// On the iPhone Duo's open inner screen the spine (or the seam between two slid pages) sits on the fold.
 struct PagedReader: UIViewControllerRepresentable {
     let model: ReaderModel
     let style: PageTurnStyle
@@ -23,6 +25,8 @@ struct PagedReader: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: PagedReaderController, context: Context) {
         controller.view.backgroundColor = Theme.readerBackgroundUI(model.settings.readerBackground)
+        // Reading the fold here makes SwiftUI call this again when it moves, so the spine follows it.
+        controller.foldMoved(to: model.foldX)
     }
 }
 
@@ -53,6 +57,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     private var reversedOrder = false
 
     private var isBook: Bool { style == .curl }
+    private var isInstant: Bool { style == .instant }
 
     /// With the spine on the right, UIKit still treats lifting the left edge as going back
     /// ("before"), so right-to-left reading reverses the order here too (checked on device).
@@ -61,7 +66,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     init(model: ReaderModel, style: PageTurnStyle) {
         self.model = model
         self.style = style
-        self.isSpread = model.isLandscape
+        self.isSpread = model.showsSpreads
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -77,7 +82,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             options = [.interPageSpacing: NSNumber(value: 12)]
         }
         pageVC = UIPageViewController(transitionStyle: isBook ? .pageCurl : .scroll, navigationOrientation: .horizontal, options: options)
-        pageVC.dataSource = self
+        // None: no swiping through the page view (it would slide); swipes and taps jump straight there.
+        if !isInstant { pageVC.dataSource = self }
         pageVC.delegate = self
         if isBook { pageVC.isDoubleSided = isSpread }
         addChild(pageVC)
@@ -89,6 +95,13 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        if isInstant {
+            for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+                let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+                swipe.direction = direction
+                view.addGestureRecognizer(swipe)
+            }
+        }
 
         rebuildLeaves()
         pageVC.setViewControllers(controllers(for: model.positionIndex), direction: .forward, animated: false)
@@ -100,14 +113,36 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     }
 
     /// The leaf (or open book) is the size of the pages, centred, so only paper curls.
+    /// An open book's spine sits on the fold.
     private func bookFrame(in bounds: CGRect) -> CGRect {
         let aspect = max(0.3, model.pageAspect) * (isSpread ? 2 : 1)
         guard bounds.width > 0, bounds.height > 0 else { return bounds }
         var size = CGSize(width: bounds.width, height: bounds.width / aspect)
         if size.height > bounds.height { size = CGSize(width: bounds.height * aspect, height: bounds.height) }
-        let x = ((bounds.width - size.width) / 2).rounded()
+        var x = ((bounds.width - size.width) / 2).rounded()
+        if isSpread, let spine = Self.spineX(model.foldX, in: bounds.width) {
+            let half = min(size.width / 2, spine, bounds.width - spine)
+            size = CGSize(width: half * 2, height: half * 2 / aspect)
+            x = (spine - half).rounded()
+        }
         let y = ((bounds.height - size.height) / 2).rounded()
         return CGRect(x: x, y: y, width: size.width.rounded(), height: size.height.rounded())
+    }
+
+    private var lastFoldX: CGFloat?
+
+    /// Lays the open book (and the pages on screen) out again around the fold's new place.
+    func foldMoved(to foldX: CGFloat?) {
+        guard isViewLoaded, foldX != lastFoldX else { return }
+        lastFoldX = foldX
+        view.setNeedsLayout()
+        for leaf in pageVC.viewControllers ?? [] { leaf.view.setNeedsLayout() }
+    }
+
+    /// The fold's x in a full-width view, if it is near the middle (where a spread can meet it).
+    static func spineX(_ foldX: CGFloat?, in width: CGFloat) -> CGFloat? {
+        guard let foldX, width > 0, foldX > width * 0.3, foldX < width * 0.7 else { return nil }
+        return foldX
     }
 
     private var spine: UIPageViewController.SpineLocation {
@@ -135,7 +170,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let firstHalf: BookSlot.Half = model.isRTL ? .right : .left
         let secondHalf: BookSlot.Half = model.isRTL ? .left : .right
         guard position < model.positions.count else {
-            return isBook && isSpread ? [.end(firstHalf), .end(secondHalf)] : [.end(nil)]
+            // An open book ends with the last page on one side and the end card on the other.
+            return isBook && isSpread ? [.page(max(0, model.pageCount - 1)), .end(nil)] : [.end(nil)]
         }
         let pages = model.positions[position]
         guard isBook else { return [.page(pages[0])] } // slide: one screen per position, see makeLeaf
@@ -157,7 +193,10 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         let (position, slot) = leaves[order]
         switch slot {
         case .end(let half):
-            let host = PositionedHost(rootView: AnyView(EndCardLeaf(model: model, half: half, inBook: isBook)))
+            // Slide spreads show the last page beside the card; an open book has it on the other leaf.
+            let lastPage: Int? = !isBook && isSpread ? max(0, model.pageCount - 1) : nil
+            let leaf = EndCardLeaf(model: model, half: half, inBook: isBook, lastPage: lastPage, besideLastPage: isSpread)
+            let host = PositionedHost(rootView: AnyView(leaf))
             host.position = position
             host.order = order
             host.view.backgroundColor = .black
@@ -167,7 +206,11 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             // Slide shows a whole spread on one screen, in reading order from the left.
             let pages = model.positions[position]
             let pieces = (model.isRTL ? pages.reversed() : pages).map { PageImageController.Piece(page: $0, half: nil) }
-            return PageImageController(position: position, order: order, pieces: pieces, alignment: .center, model: model)
+            let leaf = PageImageController(position: position, order: order, pieces: pieces,
+                                           alignment: pieces.count == 2 ? .seam : .center, model: model)
+            // A wide page on a narrow screen fits the height and pans.
+            leaf.allowsWidePan = !isSpread
+            return leaf
         case .page(let page):
             return PageImageController(position: position, order: order, pieces: [.init(page: page, half: nil)],
                                        alignment: alignment(forLeafAt: order), model: model)
@@ -187,7 +230,7 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
 
     /// Shows the current position again after pages were regrouped or measured.
     func reload() {
-        guard isViewLoaded, isSpread == model.isLandscape || !isBook else { return }
+        guard isViewLoaded, isSpread == model.showsSpreads else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.rebuildLeaves()
@@ -205,8 +248,9 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         return spine
     }
 
-    func go(to position: Int, animated: Bool) {
+    func go(to position: Int, animated requested: Bool) {
         guard position >= 0, position <= model.positions.count else { return }
+        let animated = requested && !isInstant
         let readingForward = position > model.positionIndex
         let direction: UIPageViewController.NavigationDirection = (readingForward != reversedOrder) ? .forward : .reverse
         pageVC.setViewControllers(controllers(for: position), direction: direction, animated: animated) { [weak self] _ in
@@ -255,6 +299,12 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
         }
     }
 
+    /// None: a swipe toward the spine of the book turns forward, like dragging the page.
+    @objc private func handleSwipe(_ g: UISwipeGestureRecognizer) {
+        let towardRight = g.direction == .right
+        model.turn(forward: towardRight == model.isRTL)
+    }
+
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         false
     }
@@ -275,24 +325,75 @@ final class PositionedHost: UIHostingController<AnyView>, BookLeaf {
     var order = 0
 }
 
-/// The end card as a page of the book. In an open book it spans both leaves: each leaf
-/// draws the whole card and shows its own half, so the card reads as one across the spine.
+/// The end card as a page of the book: it takes the next page's place. In a spread it fills the
+/// next-page half and the last page stays on the other half, so the card never crosses the fold.
 struct EndCardLeaf: View {
     let model: ReaderModel
+    /// Only for a card split across both leaves of an open book (no longer used for spreads).
     let half: BookSlot.Half?
     let inBook: Bool
+    /// Slide spreads: the last page, drawn beside the card.
+    var lastPage: Int? = nil
+    /// The last page is on screen beside the card.
+    var besideLastPage = false
 
     var body: some View {
         if let half {
             GeometryReader { geo in
-                EndCardView(model: model, inBook: inBook)
+                EndCardView(model: model, inBook: inBook, besideLastPage: besideLastPage)
                     .frame(width: geo.size.width * 2, height: geo.size.height)
                     .offset(x: half == .right ? -geo.size.width : 0)
             }
             .clipped()
+        } else if let lastPage {
+            spread(lastPage: lastPage)
         } else {
-            EndCardView(model: model, inBook: inBook)
+            EndCardView(model: model, inBook: inBook, besideLastPage: besideLastPage)
         }
+    }
+
+    /// Right to left, the next page is on the left: card left, last page right. Left to right, the reverse.
+    private func spread(lastPage: Int) -> some View {
+        let page = EndLastPage(loader: model.loader, page: lastPage, maxPixel: model.pageMaxPixel,
+                               alignment: model.isRTL ? .leading : .trailing,
+                               background: Theme.readerBackground(model.settings.readerBackground))
+        let card = EndCardView(model: model, inBook: true, besideLastPage: true)
+        return GeometryReader { geo in
+            let seam = PagedReaderController.spineX(model.foldX, in: geo.size.width) ?? geo.size.width / 2
+            HStack(spacing: 0) {
+                if model.isRTL {
+                    card.frame(width: seam)
+                    page.frame(width: geo.size.width - seam)
+                } else {
+                    page.frame(width: seam)
+                    card.frame(width: geo.size.width - seam)
+                }
+            }
+        }
+    }
+}
+
+/// The page just read, beside the end card in a slid spread.
+private struct EndLastPage: View {
+    let loader: PageLoader?
+    let page: Int
+    let maxPixel: CGFloat
+    let alignment: Alignment
+    let background: Color
+    @State private var image: UIImage?
+
+    var body: some View {
+        background
+            .overlay(alignment: alignment) {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+            .task(id: page) {
+                image = await loader?.image(page, maxPixel: maxPixel)
+            }
     }
 }
 
@@ -303,7 +404,8 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
         var page: Int
         var half: BookSlot.Half?
     }
-    enum Alignment { case leading, center, trailing }
+    /// `seam`: two pages meeting at the fold (or the middle), each on its own half.
+    enum Alignment { case leading, center, trailing, seam }
 
     let position: Int
     let order: Int
@@ -316,6 +418,11 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
     private var interactions: [ImageAnalysisInteraction] = []
     private var analyzed = false
     private static let analyzer = ImageAnalyzer()
+    /// A wide page alone on a narrow screen fits the height and pans from the reading edge.
+    var allowsWidePan = false
+    /// Double-tap switched a wide page to fit the width.
+    private var fitsWidth = false
+    private var panStartSet = false
 
     var pages: [Int] { pieces.map(\.page) }
 
@@ -395,11 +502,35 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if scrollView.zoomScale == 1 { layoutImages() }
+        reportPan()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         analyzeText()
+        reportPan()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        reportPan()
+    }
+
+    /// Tells the reader which part of a wide page is on screen while it pans, for the map in the corner.
+    private func reportPan() {
+        guard allowsWidePan, pieces.count == 1, let image = imageViews.first?.image else { return }
+        let page = pieces[0].page
+        let bounds = scrollView.bounds.size
+        let width = content.frame.width
+        let isWide = image.size.width > image.size.height * 1.1
+        var pan: ReaderModel.WidePan?
+        if isWide, !fitsWidth, bounds.height > bounds.width, width > bounds.width + 1 {
+            pan = ReaderModel.WidePan(start: max(0, scrollView.contentOffset.x) / width, length: bounds.width / width)
+        }
+        guard model.widePans[page] != pan else { return }
+        // Not during layout: SwiftUI may be in the middle of an update.
+        DispatchQueue.main.async { [model, pan] in
+            if model.widePans[page] != pan { model.widePans[page] = pan }
+        }
     }
 
     /// Fits the page (or the spread) in the leaf. In an open book a page leans toward the spine.
@@ -412,13 +543,21 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
             guard let s = iv.image?.size, s.height > 0 else { return model.pageAspect }
             return s.width / s.height
         }
+        if pansWide(aspects: aspects, in: bounds) {
+            layoutWidePan(aspect: aspects[0], in: bounds)
+            return
+        }
+        if alignment == .seam && aspects.count == 2 {
+            layoutSeam(aspects: aspects, in: bounds)
+            return
+        }
         let total = aspects.reduce(0, +)
         let height = min(bounds.height, bounds.width / total)
         let width = height * total
         var x: CGFloat
         switch alignment {
         case .leading: x = 0
-        case .center: x = (bounds.width - width) / 2
+        case .center, .seam: x = (bounds.width - width) / 2
         case .trailing: x = bounds.width - width
         }
         let y = (bounds.height - height) / 2
@@ -429,9 +568,50 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
         }
     }
 
+    /// Two pages of a slid spread: the first ends and the second starts exactly at the fold, whatever
+    /// their shapes, so the gutter lands on the crease.
+    private func layoutSeam(aspects: [CGFloat], in bounds: CGSize) {
+        let seam = PagedReaderController.spineX(model.foldX, in: bounds.width) ?? bounds.width / 2
+        let left = max(seam, 1)
+        let right = max(bounds.width - seam, 1)
+        let height = min(bounds.height, left / max(aspects[0], 0.1), right / max(aspects[1], 0.1))
+        let y = (bounds.height - height) / 2
+        let w0 = height * aspects[0]
+        let w1 = height * aspects[1]
+        imageViews[0].frame = CGRect(x: seam - w0, y: y, width: w0, height: height)
+        imageViews[1].frame = CGRect(x: seam, y: y, width: w1, height: height)
+    }
+
+    private func pansWide(aspects: [CGFloat], in bounds: CGSize) -> Bool {
+        allowsWidePan && !fitsWidth && aspects.count == 1 && aspects[0] > 1.1 && bounds.height > bounds.width
+    }
+
+    /// Fit the height; the page starts at its reading edge (the right for right-to-left).
+    private func layoutWidePan(aspect: CGFloat, in bounds: CGSize) {
+        let width = (bounds.height * aspect).rounded()
+        content.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        scrollView.contentSize = content.frame.size
+        imageViews[0].frame = content.bounds
+        if !panStartSet {
+            panStartSet = true
+            scrollView.contentOffset = CGPoint(x: model.isRTL ? max(0, width - bounds.width) : 0, y: 0)
+        }
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
 
     @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {
+        let bounds = scrollView.bounds.size
+        let isWidePage = allowsWidePan && imageViews.count == 1 && bounds.height > bounds.width
+            && (imageViews[0].image.map { $0.size.width > $0.size.height * 1.1 } ?? false)
+        if isWidePage && scrollView.zoomScale == 1 {
+            // A wide page switches between fitting the height (and panning) and fitting the width.
+            fitsWidth.toggle()
+            panStartSet = false
+            UIView.animate(withDuration: 0.25) { self.layoutImages() }
+            reportPan()
+            return
+        }
         if scrollView.zoomScale > 1 {
             scrollView.setZoomScale(1, animated: true)
         } else {

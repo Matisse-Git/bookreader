@@ -86,7 +86,11 @@ private final class OnceFlag: @unchecked Sendable {
 
 // MARK: - Pairing
 
-/// "Add Home Server": scan the QR code on the PC's setup page, pick a server found on the Wi-Fi, or type its address.
+/// "Connect to Home Server": scan the QR code on the PC's setup page, pick a server found on the Wi-Fi, or type its address.
+///
+/// On the Duo's open inner screen (and a landscape iPad) the form sits in the leading half and the camera fills
+/// the trailing half, so the code can be scanned without opening another sheet. Everywhere else it's one form
+/// with a Scan QR Code button.
 struct ConnectServerView: View {
     var link: PairLink?
     @Environment(HomeServerService.self) private var home
@@ -100,127 +104,35 @@ struct ConnectServerView: View {
     @State private var code = ""
     @State private var working = false
     @State private var error: String?
+    /// Bumped to start the camera in the trailing half again after a code that couldn't be used.
+    @State private var scanAttempt = 0
     @FocusState private var codeFocused: Bool
 
     private var target: PairLink? { scanned ?? link }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Image(systemName: "server.rack")
-                            .font(.system(size: 30, weight: .medium))
-                            .foregroundStyle(Theme.accent)
-                            .padding(.bottom, 4)
-                        Text(target.map { "Pair with \($0.name)" } ?? "Add Home Server").font(.title2.weight(.bold))
-                        Text("Stream every series on your PC. New volumes show up here within seconds, and progress stays in step on all your devices.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .listRowBackground(Color.clear)
-                }
-
-                if target == nil {
-                    Section {
-                        Button {
-                            scanning = true
-                        } label: {
-                            Label("Scan QR Code", systemImage: "qrcode.viewfinder")
-                        }
-                        .disabled(!DataScannerViewController.isSupported)
-                    } footer: {
-                        Text("Open BookReader Server on your PC (Start › BookReader Server) and go to Devices.")
-                    }
-
-                    Section {
-                        if finder.found.isEmpty {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("Looking for servers…").foregroundStyle(.secondary)
-                            }
-                        }
-                        ForEach(finder.found) { f in
-                            Button {
-                                chosen = f
-                                codeFocused = true
-                            } label: {
-                                HStack {
-                                    Label(f.name, systemImage: "desktopcomputer")
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    if chosen == f { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("On this Wi-Fi")
-                    }
-
-                    Section {
-                        TextField("Address, like 192.168.1.20:7878", text: $address)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .onChange(of: address) { _, new in if !new.isEmpty { chosen = nil } }
-                    } header: {
-                        Text("Or type its address")
-                    } footer: {
-                        Text("Away from home, use the PC’s Tailscale name, like gaming-pc.tail1234.ts.net.")
-                    }
-                }
-
-                Section {
-                    TextField("6-digit code", text: $code)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .font(.title3.monospacedDigit())
-                        .focused($codeFocused)
-                        .onChange(of: code) { _, new in
-                            let digits = String(new.filter(\.isNumber).prefix(6))
-                            if digits != new { code = digits }
-                        }
-                } header: {
-                    Text("Pairing code")
-                } footer: {
-                    Text("Shown under the QR code on the PC. A code works for one device and changes every 10 minutes.")
-                }
-
-                if let error {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Theme.warning)
-                            .font(.subheadline)
-                    }
-                }
+            FoldSplit {
+                form(showsScanButton: false)
+            } trailing: {
+                cameraPane
+            } single: {
+                form(showsScanButton: true)
             }
+            .background(Theme.groupedBackground)
             .navigationTitle("Home Server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if working {
-                        ProgressView()
-                    } else {
-                        Button("Pair") { Task { await pair() } }
-                            .disabled(!canPair)
-                    }
+                    Button { dismiss() } label: { Label("Close", systemImage: "xmark") }
                 }
             }
             .sheet(isPresented: $scanning) {
                 QRScannerSheet { value in
                     scanning = false
-                    if let l = PairLink(string: value) {
-                        scanned = l
-                        code = l.code
-                        error = nil
-                        Task { await pair() }
-                    } else {
-                        error = "That QR code isn’t from BookReader Server."
-                    }
+                    handleScan(value)
                 }
+                .trailingSheet()
             }
             .onAppear {
                 finder.start()
@@ -234,8 +146,211 @@ struct ConnectServerView: View {
         }
     }
 
+    // MARK: Form
+
+    private func form(showsScanButton: Bool) -> some View {
+        Form {
+            headerSection
+            if target == nil {
+                if showsScanButton { scanSection }
+                foundSection
+                addressSection
+            }
+            codeSection
+            connectSection
+            if let error { errorSection(error) }
+        }
+    }
+
+    private var headerSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: "server.rack")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.bottom, 4)
+                Text(target.map { "Pair with \($0.name)" } ?? "Connect to Home Server").font(.title2.weight(.bold))
+                Text("Stream every series on your PC. New volumes show up here within seconds, and progress stays in step on all your devices.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var scanSection: some View {
+        Section {
+            Button {
+                scanning = true
+            } label: {
+                Label("Scan QR Code", systemImage: "qrcode.viewfinder")
+            }
+            .disabled(!DataScannerViewController.isSupported)
+        } footer: {
+            Text("Open BookReader Server on your PC (Start › BookReader Server) and go to Devices.")
+        }
+    }
+
+    private var foundSection: some View {
+        Section {
+            if finder.found.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Looking for servers…").foregroundStyle(.secondary)
+                }
+            }
+            ForEach(finder.found) { f in
+                foundRow(f)
+            }
+        } header: {
+            Text("On this Wi-Fi")
+        }
+    }
+
+    private func foundRow(_ f: ServerFinder.Found) -> some View {
+        HStack(spacing: 10) {
+            Label(f.name, systemImage: "desktopcomputer")
+                .foregroundStyle(.primary)
+            Spacer(minLength: 4)
+            if chosen == f {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityLabel("Chosen")
+            }
+            Button("Connect") { connect(to: f) }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
+                .controlSize(.small)
+                .disabled(working)
+        }
+    }
+
+    private var addressSection: some View {
+        Section {
+            TextField("Address, like 192.168.1.20:7878", text: $address)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: address) { _, new in if !new.isEmpty { chosen = nil } }
+        } header: {
+            Text("Or type its address")
+        } footer: {
+            Text("Away from home, use the PC’s Tailscale name, like gaming-pc.tail1234.ts.net.")
+        }
+    }
+
+    private var codeSection: some View {
+        Section {
+            TextField("6-digit code", text: $code)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .font(.title3.monospacedDigit())
+                .focused($codeFocused)
+                .onChange(of: code) { _, new in
+                    let digits = String(new.filter(\.isNumber).prefix(6))
+                    if digits != new { code = digits }
+                }
+        } header: {
+            Text("Pairing code")
+        } footer: {
+            Text("Shown under the QR code on the PC. A code works for one device and changes every 10 minutes.")
+        }
+    }
+
+    /// Connect is a button in the form, not in the bar, so the bar column on the Duo only holds Close.
+    private var connectSection: some View {
+        Section {
+            Button {
+                Task { await pair() }
+            } label: {
+                HStack(spacing: 8) {
+                    if working { ProgressView() }
+                    Text(working ? "Connecting…" : "Connect")
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Theme.accent)
+            .disabled(!canPair || working)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
+    private func errorSection(_ message: String) -> some View {
+        Section {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.warning)
+                .font(.subheadline)
+        }
+    }
+
+    // MARK: Camera, in the trailing half
+
+    private var cameraPane: some View {
+        ZStack(alignment: .bottom) {
+            Color.black
+            cameraContent
+            Text(cameraCaption)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 18)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.vertical, 12)
+        .padding(.trailing, 8)
+    }
+
+    @ViewBuilder private var cameraContent: some View {
+        if target == nil && DataScannerViewController.isSupported {
+            QRScanner(found: handleScan)
+                .id(scanAttempt)
+                .accessibilityLabel("Camera")
+        } else {
+            Image(systemName: target == nil ? "qrcode.viewfinder" : "checkmark.circle")
+                .font(.system(size: 56, weight: .light))
+                .foregroundStyle(.white.opacity(0.7))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var cameraCaption: String {
+        if let target { return "Code scanned for \(target.name)" }
+        if !DataScannerViewController.isSupported { return "This camera can’t scan codes. Pick the server or type its address." }
+        return "Point at the code on your PC’s setup page"
+    }
+
+    // MARK: Pairing
+
     private var canPair: Bool {
         code.count == 6 && (target != nil || chosen != nil || !address.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    private func connect(to server: ServerFinder.Found) {
+        chosen = server
+        address = ""
+        if code.count == 6 {
+            Task { await pair() }
+        } else {
+            codeFocused = true
+        }
+    }
+
+    private func handleScan(_ value: String) {
+        if let l = PairLink(string: value) {
+            scanned = l
+            code = l.code
+            error = nil
+            Task { await pair() }
+        } else {
+            error = "That QR code isn’t from BookReader Server."
+            scanAttempt += 1
+        }
     }
 
     private func pair() async {
@@ -285,7 +400,7 @@ struct QRScannerSheet: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel", role: .cancel) { dismiss() }
+                        Button { dismiss() } label: { Label("Close", systemImage: "xmark") }
                     }
                 }
         }
@@ -442,7 +557,7 @@ struct HomeServerSettingsView: View {
                     Button {
                         router.showConnectServer = true
                     } label: {
-                        Label("Add Home Server…", systemImage: "plus")
+                        Label("Connect to Home Server…", systemImage: "server.rack")
                     }
                 } footer: {
                     Text("Install BookReader Server on a Windows PC to stream your whole collection to this \(home.deviceKind).")
@@ -461,7 +576,10 @@ struct HomeServerSettingsView: View {
         } message: {
             Text("You can pair again any time with a new code.")
         }
-        .sheet(isPresented: $offeringUpload) { UploadOfferSheet() }
+        .sheet(isPresented: $offeringUpload) {
+            UploadOfferSheet()
+                .trailingSheet()
+        }
     }
 
     private var statusText: String {
@@ -601,15 +719,31 @@ struct UploadsCard: View {
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showList) {
-            NavigationStack {
-                List { UploadList() }
-                    .navigationTitle("Uploads")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showList = false } }
+            uploadsSheet
+                .presentationDetents(listDetents)
+                .trailingSheet()
+        }
+    }
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// A full-height card beside the bar column on the Duo's open inner screen; half height first on iPhone.
+    private var listDetents: Set<PresentationDetent> {
+        if sizeClass == .regular { return [.large] }
+        return [.medium, .large]
+    }
+
+    /// Only Close, so it joins the bar column on the Duo.
+    private var uploadsSheet: some View {
+        NavigationStack {
+            List { UploadList() }
+                .navigationTitle("Uploads")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { showList = false } label: { Label("Close", systemImage: "xmark") }
                     }
-            }
-            .presentationDetents([.medium, .large])
+                }
         }
     }
 }
@@ -661,19 +795,31 @@ struct UploadDestinationSheet: View {
             .navigationTitle("Upload \(files.count) File\(files.count == 1 ? "" : "s")")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Label("Close", systemImage: "xmark") }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Upload") {
+                    Button {
                         let name = series.trimmingCharacters(in: .whitespaces)
                         home.upload(files, library: library, series: name.isEmpty ? nil : name)
                         dismiss()
+                    } label: {
+                        Label("Upload", systemImage: "arrow.up")
                     }
                     .disabled(!home.isOnline)
                 }
             }
             .onAppear { if library.isEmpty { library = libraries.first ?? "Manga" } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(detents)
+    }
+
+    @Environment(\.windowSize) private var windowSize
+
+    /// A full-height card beside the bar column on the Duo's open inner screen; half height first on iPhone.
+    private var detents: Set<PresentationDetent> {
+        if windowSize.width > windowSize.height && windowSize.width >= 700 { return [.large] }
+        return [.medium, .large]
     }
 }
 
@@ -694,42 +840,105 @@ struct UploadOfferSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "arrow.up.to.line.circle.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(Theme.accent)
-                Text("Move this \(home.deviceKind)’s library to \(home.serverName)?")
-                    .font(.title2.weight(.bold))
-                Text("\(local.count) series (\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))) are uploaded to your PC. Progress, ratings and bookmarks come along, and you can read them on every device.")
-                    .foregroundStyle(.secondary)
-                Text("The files stay on this \(home.deviceKind) until you remove them in Settings › Storage.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                if libraries.count > 1 {
-                    Picker("Library", selection: $library) {
-                        ForEach(libraries, id: \.self) { Text($0).tag($0) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Image(systemName: "arrow.up.to.line.circle.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(Theme.accent)
+                    Text("Move this \(home.deviceKind)’s library to \(home.serverName)?")
+                        .font(.title2.weight(.bold))
+                    Text("Your volumes upload to your PC and stream back to every device. Everything you’ve read comes with them.")
+                        .foregroundStyle(.secondary)
+                    stats
+                    checklist
+                    if libraries.count > 1 {
+                        Picker("Library", selection: $library) {
+                            ForEach(libraries, id: \.self) { Text($0).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
                 }
-                Spacer()
-                ProminentButton(title: "Upload \(local.count) Series", systemImage: "arrow.up") {
-                    let list = local
-                    let lib = library
-                    settings.uploadOfferAnswered = true
-                    Task { await home.moveLocalLibrary(list, library: lib) }
-                    dismiss()
-                }
-                .disabled(!home.isOnline || local.isEmpty)
-                Button("Not Now") {
-                    settings.uploadOfferAnswered = true
-                    dismiss()
-                }
-                .frame(maxWidth: .infinity)
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(24)
+            // The choices are text buttons in the sheet; only Close goes to the bar column on the Duo.
+            .safeAreaInset(edge: .bottom) { actions }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        settings.uploadOfferAnswered = true
+                        dismiss()
+                    } label: {
+                        Label("Close", systemImage: "xmark")
+                    }
+                }
+            }
             .onAppear { if library.isEmpty { library = libraries.first ?? "Manga" } }
         }
         .presentationDetents([.large])
+    }
+
+    private var volumeCount: Int { local.reduce(0) { $0 + $1.volumes.count } }
+
+    /// "9 series · 41 volumes · 2.3 GB to upload".
+    private var stats: some View {
+        HStack(spacing: 10) {
+            stat("\(local.count)", "series")
+            stat("\(volumeCount)", volumeCount == 1 ? "volume" : "volumes")
+            stat(ByteCountFormatter.string(fromByteCount: size, countStyle: .file), "to upload")
+        }
+    }
+
+    private func stat(_ value: String, _ caption: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.title3.weight(.bold)).monospacedDigit()
+            Text(caption).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var checklist: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            checkRow("Volumes", detail: "Copies stay on this \(home.deviceKind) until you remove them in Settings › Storage")
+            checkRow("Reading progress & bookmarks", detail: nil)
+            checkRow("Ratings, statuses & collections", detail: nil)
+        }
+    }
+
+    private func checkRow(_ title: String, detail: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 6) {
+            ProminentButton(title: "Upload Everything", systemImage: "arrow.up") {
+                let list = local
+                let lib = library
+                settings.uploadOfferAnswered = true
+                Task { await home.moveLocalLibrary(list, library: lib) }
+                dismiss()
+            }
+            .disabled(!home.isOnline || local.isEmpty)
+            Button("Not Now") {
+                settings.uploadOfferAnswered = true
+                dismiss()
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 12)
     }
 }
 

@@ -38,7 +38,10 @@ struct ServersView: View {
             }
         }
         .navigationTitle("OPDS Catalogues")
-        .sheet(isPresented: $adding) { AddServerSheet() }
+        .sheet(isPresented: $adding) {
+            AddServerSheet()
+                .trailingSheet()
+        }
     }
 }
 

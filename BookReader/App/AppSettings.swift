@@ -20,9 +20,29 @@ enum ReadingDirection: String, CaseIterable, Identifiable {
 }
 
 enum PageTurnStyle: String, CaseIterable, Identifiable {
-    case curl, slide
+    /// `instant` turns without any animation (shown as "None").
+    case curl, slide, instant = "none"
     var id: String { rawValue }
-    var label: String { self == .curl ? "Curl" : "Slide" }
+    var label: String {
+        switch self {
+        case .curl: "Curl"
+        case .slide: "Slide"
+        case .instant: "None"
+        }
+    }
+}
+
+/// One page or two on screen. Auto shows spreads when the screen is wider than tall.
+enum PageLayout: String, CaseIterable, Identifiable {
+    case auto, single, spread
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: "Auto"
+        case .single: "Single"
+        case .spread: "Spread"
+        }
+    }
 }
 
 enum ReaderBackground: String, CaseIterable, Identifiable {
@@ -90,6 +110,35 @@ final class AppSettings {
     }
     var liveTextLookUp: Bool = AppSettings.store.object(forKey: "liveTextLookUp") as? Bool ?? true {
         didSet { Self.store.set(liveTextLookUp, forKey: "liveTextLookUp") }
+    }
+    /// Layout chosen per series (series ID → PageLayout raw value). Missing means Auto.
+    var seriesPageLayouts: [String: String] = AppSettings.store.dictionary(forKey: "seriesPageLayouts") as? [String: String] ?? [:] {
+        didSet { Self.store.set(seriesPageLayouts, forKey: "seriesPageLayouts") }
+    }
+    /// Series whose spreads pair one page later than usual, so facing pages meet at the fold.
+    var seriesShiftedPairing: [String] = AppSettings.store.stringArray(forKey: "seriesShiftedPairing") ?? [] {
+        didSet { Self.store.set(seriesShiftedPairing, forKey: "seriesShiftedPairing") }
+    }
+
+    func pageLayout(for seriesID: UUID?) -> PageLayout {
+        guard let key = seriesID?.uuidString, let raw = seriesPageLayouts[key] else { return .auto }
+        return PageLayout(rawValue: raw) ?? .auto
+    }
+
+    func setPageLayout(_ layout: PageLayout, for seriesID: UUID?) {
+        guard let key = seriesID?.uuidString else { return }
+        seriesPageLayouts[key] = layout == .auto ? nil : layout.rawValue
+    }
+
+    func shiftsPairing(for seriesID: UUID?) -> Bool {
+        guard let key = seriesID?.uuidString else { return false }
+        return seriesShiftedPairing.contains(key)
+    }
+
+    func setShiftsPairing(_ shifted: Bool, for seriesID: UUID?) {
+        guard let key = seriesID?.uuidString else { return }
+        seriesShiftedPairing.removeAll { $0 == key }
+        if shifted { seriesShiftedPairing.append(key) }
     }
 
     // Watched folder (e.g. iCloud Drive › Manga): new files are copied in when the app opens.

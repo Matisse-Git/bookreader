@@ -2,10 +2,15 @@ import SwiftUI
 
 /// Takes the place of the next page after the last one: what you read, and what's next.
 /// At the end of a finished series with AniList connected, it asks for a rating instead.
+///
+/// Close lives in the reader's toolbar (at the top of the bar column on the iPhone Duo), so the card has
+/// none of its own. In a spread the card takes the next page's half and the last page stays beside it.
 struct EndCardView: View {
     let model: ReaderModel
     /// Shown as a page of the book (page curl) rather than full screen, so it may be short on room.
     var inBook = false
+    /// The last page is on screen beside the card, so "Swipe back" isn't needed.
+    var besideLastPage = false
 
     var body: some View {
         ZStack {
@@ -17,21 +22,7 @@ struct EndCardView: View {
                 ScrollView { content.padding(.vertical, 60) }
                     .scrollIndicators(.hidden)
             }
-            VStack {
-                HStack {
-                    Button {
-                        model.router.readingVolume = nil
-                    } label: {
-                        Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
-                    }
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .accessibilityLabel("Close reader")
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, inBook ? 12 : 58)
-                Spacer()
-            }
+            .padding(chromePadding)
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
@@ -42,13 +33,26 @@ struct EndCardView: View {
         if model.isLastOfSeries && model.account.isConnected {
             RateContent(model: model)
         } else {
-            EndContent(model: model)
+            EndContent(model: model, showsSwipeBack: !besideLastPage)
         }
+    }
+
+    /// The card is hosted by the page view, outside SwiftUI's safe area, so it keeps clear of the status
+    /// bar, the bars and the Duo's bar column itself. Beside the last page it only touches one side.
+    private var chromePadding: EdgeInsets {
+        let insets = model.chromeInsets
+        let cardOnLeft = besideLastPage && model.isRTL
+        let cardOnRight = besideLastPage && !model.isRTL
+        return EdgeInsets(top: insets.top,
+                          leading: cardOnRight ? 0 : insets.leading,
+                          bottom: insets.bottom,
+                          trailing: cardOnLeft ? 0 : insets.trailing)
     }
 }
 
 private struct EndContent: View {
     let model: ReaderModel
+    var showsSwipeBack = true
 
     var body: some View {
         let series = model.series
@@ -56,6 +60,13 @@ private struct EndContent: View {
         let total = max(series?.readableVolumes.count ?? 1, series?.totalVolumes ?? 0)
         VStack(spacing: 22) {
             VStack(spacing: 6) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 68, height: 68)
+                    .background(Theme.readerAccent, in: Circle())
+                    .padding(.bottom, 12)
+                    .accessibilityHidden(true)
                 Text("\(model.volume.label.replacingOccurrences(of: "Vol.", with: "Volume")) complete")
                     .font(.system(size: 28, weight: .bold))
                     .multilineTextAlignment(.center)
@@ -117,10 +128,12 @@ private struct EndContent: View {
                 .padding(14)
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            Text("Swipe back to see page \(model.pageCount) again")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 6)
+            if showsSwipeBack {
+                Text("Swipe back to see page \(model.pageCount) again")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+            }
         }
         .padding(.horizontal, 22)
         .frame(maxWidth: 480)

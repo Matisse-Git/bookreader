@@ -67,6 +67,11 @@ struct SeriesMenuItems: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
+        // A Home Server series leads with its download, as the server library's long-press menu does.
+        if series.isRemote {
+            downloadItems
+            Divider()
+        }
         if let v = series.continueVolume {
             Button {
                 router.open(v)
@@ -107,16 +112,13 @@ struct SeriesMenuItems: View {
         .disabled(series.isAdult)
         if series.isRemote {
             Divider()
-            if series.readableVolumes.contains(where: { $0.isDownloaded }) {
-                Button("Remove Download", systemImage: "xmark.circle") { home.removeDownloads(series) }
-            }
-            if series.readableVolumes.contains(where: { !$0.isDownloaded }) {
-                Button("Download for Offline", systemImage: "arrow.down.circle") { home.download(series) }
-                    .disabled(!home.isOnline)
-            }
-            Button("Hide from Library", systemImage: "eye.slash") {
+            Button {
                 let s = series
                 Task { try? await home.hide(s) }
+            } label: {
+                Text("Hide from Library")
+                Text("Undo it on the status page")
+                Image(systemName: "eye.slash")
             }
             .disabled(!home.isOnline)
             Button(role: .destructive, action: onRemove) {
@@ -132,6 +134,36 @@ struct SeriesMenuItems: View {
                 Label("Remove from Library", systemImage: "trash")
             }
         }
+    }
+}
+
+extension SeriesMenuItems {
+    private var notDownloaded: [Volume] { series.readableVolumes.filter { !$0.isDownloaded } }
+
+    /// Download for Offline ("4 volumes · 1.1 GB") and Remove Download.
+    @ViewBuilder
+    fileprivate var downloadItems: some View {
+        if !notDownloaded.isEmpty {
+            Button {
+                home.download(series)
+            } label: {
+                Text("Download for Offline")
+                Text(downloadDetail)
+                Image(systemName: "arrow.down.circle")
+            }
+            .disabled(!home.isOnline)
+        }
+        if series.readableVolumes.contains(where: { $0.isDownloaded }) {
+            Button("Remove Download", systemImage: "xmark.circle") { home.removeDownloads(series) }
+        }
+    }
+
+    private var downloadDetail: String {
+        let volumes = notDownloaded
+        var text = "\(volumes.count) volume\(volumes.count == 1 ? "" : "s")"
+        let bytes = volumes.reduce(Int64(0)) { $0 + $1.fileSize }
+        if bytes > 0 { text += " · " + bytes.formatted(.byteCount(style: .file)) }
+        return text
     }
 }
 

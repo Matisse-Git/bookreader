@@ -23,6 +23,8 @@ struct BookReaderApp: App {
                 .environment(env.home)
                 .environment(env.shelf)
                 .environment(env.lock)
+                .environment(env.fold)
+                .onHingeChange { _, context in env.fold.update(context) }
                 .modelContainer(env.container)
                 .tint(Theme.accent)
                 .onOpenURL { env.handle(url: $0) }

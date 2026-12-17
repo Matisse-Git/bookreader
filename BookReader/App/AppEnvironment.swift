@@ -13,8 +13,8 @@ enum AppTab: Hashable {
     case library, readingNow, review, settings, search
 }
 
-/// Navigation state shared by every screen. Kept separate from the layout so the
-/// iPhone shell (tab bar) and a future iPhone Duo shell (trailing column) drive the same screens.
+/// Navigation state shared by every screen. Kept separate from the layout so the iPhone and
+/// iPhone Duo shell (system tab bar) and the iPad shell (trailing column) drive the same screens.
 @MainActor
 @Observable
 final class AppRouter {
@@ -66,6 +66,7 @@ final class AppEnvironment {
     let home: HomeServerService
     let shelf: AniListShelf
     let lock = AppLock()
+    let fold = FoldState()
 
     init() {
         if Self.isDemo {

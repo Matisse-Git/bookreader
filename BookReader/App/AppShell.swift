@@ -3,12 +3,14 @@ import SwiftUI
 
 /// Picks the frame around the app's screens.
 ///
-/// Every screen is written once. On a regular iPhone the frame is the floating tab bar with
-/// navigation bars; on iPhone Duo a second shell will place the same screens beside a trailing
-/// column (inner screen) and use posture-aware reader layouts. Only this type needs to know.
+/// Every screen is written once. On iPhone and iPhone Duo the frame is the system tab bar with
+/// navigation bars; on the Duo the system moves both into a column on the trailing edge (outer screen,
+/// and inner screen in landscape), so the Duo needs no shell of its own. Screens split themselves at
+/// the fold with `FoldSplit`. iPad keeps its hand-built trailing column.
 struct AppShell: View {
     @Environment(AppLock.self) private var lock
     @Environment(AppSettings.self) private var settings
+    @State private var windowSize: CGSize = .zero
 
     var body: some View {
         ZStack {
@@ -23,6 +25,17 @@ struct AppShell: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: lock.isLocked)
+        .environment(\.windowSize, windowSize)
+        .background {
+            // The whole window, safe areas included: folding or unfolding the Duo changes it, and with it
+            // which ways the app may turn.
+            Color.clear
+                .ignoresSafeArea()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                    windowSize = size
+                    OrientationLock.refresh()
+                }
+        }
     }
 }
 
@@ -74,15 +87,21 @@ struct PhoneShell: View {
 struct AppSheets: ViewModifier {
     @Environment(AppRouter.self) private var router
     @Environment(ImportManager.self) private var importer
+    @Environment(\.windowSize) private var windowSize
+
+    /// On the Duo's open inner screen (and a landscape iPad) the banner stays in the leading half,
+    /// clear of the crease and of the bar column.
+    private var bannerInHalf: Bool { windowSize.width > windowSize.height && windowSize.width >= 700 }
 
     func body(content: Content) -> some View {
         @Bindable var router = router
         @Bindable var importer = importer
         content
-        .overlay(alignment: .top) {
+        .overlay(alignment: bannerInHalf ? .topLeading : .top) {
             if let banner = importer.banner {
                 AddedBanner(banner: banner)
-                    .padding(.horizontal, 10)
+                    .frame(maxWidth: bannerInHalf ? windowSize.width / 2 - Fold.gutter - 20 : .infinity)
+                    .padding(.horizontal, bannerInHalf ? 20 : 10)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -92,24 +111,31 @@ struct AppSheets: ViewModifier {
         }
         .sheet(isPresented: $importer.showSheet) {
             ImportSheet()
+                .trailingSheet()
         }
         .sheet(item: $router.changeMatchSeries) { series in
             ChangeMatchSheet(series: series)
+                .trailingSheet()
         }
         .sheet(item: $router.editSeries) { series in
             EditSeriesSheet(series: series)
+                .trailingSheet()
         }
         .sheet(item: $router.collectSeries) { series in
             CollectionSheet(series: series)
+                .trailingSheet()
         }
         .sheet(isPresented: $router.showConnectServer, onDismiss: { router.pairLink = nil }) {
             ConnectServerView(link: router.pairLink)
+                .trailingSheet()
         }
         .sheet(isPresented: $router.showUploadOffer) {
             UploadOfferSheet()
+                .trailingSheet()
         }
         .sheet(item: $router.uploadBatch) { batch in
             UploadDestinationSheet(files: batch.urls)
+                .trailingSheet()
         }
         .fileImporter(isPresented: $router.showImporter, allowedContentTypes: ImportTypes.all, allowsMultipleSelection: true) { result in
             let toServer = router.importToServer

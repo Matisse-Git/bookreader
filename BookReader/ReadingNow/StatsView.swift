@@ -47,10 +47,16 @@ enum ReadingStats {
     }
 }
 
+/// Reading time over a week, month or year, with the year's totals and the series read most.
+///
+/// iPhone and the Duo outer screen: one column. Duo inner screen in landscape (and a landscape iPad):
+/// the range and chart on the leading side of the fold, the totals and Most Read on the trailing side.
 struct StatsView: View {
     @Query(sort: \ReadingSession.start) private var sessions: [ReadingSession]
     @Query private var allSeries: [Series]
     @Environment(AppSettings.self) private var settings
+    @Environment(FoldState.self) private var fold
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     enum Range: String, CaseIterable, Identifiable {
         case week, month, year
@@ -65,6 +71,9 @@ struct StatsView: View {
     }
 
     @State private var range: Range = .week
+
+    /// The Duo's outer screen: the folded phone, compact width.
+    private var isOuterScreen: Bool { fold.hasHinge && sizeClass == .compact }
 
     private var rangeSessions: [ReadingSession] {
         let start = Calendar.current.date(byAdding: .day, value: -(range.days - 1), to: Calendar.current.startOfDay(for: Date())) ?? Date()
@@ -86,7 +95,7 @@ struct StatsView: View {
         return s.isEmpty ? 0 : s.reduce(0) { $0 + $1.seconds } / Double(s.count)
     }
 
-    private struct SeriesTime: Identifiable {
+    fileprivate struct SeriesTime: Identifiable {
         var series: Series
         var seconds: Double
         var id: UUID { series.id }
@@ -102,61 +111,121 @@ struct StatsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        FoldReader { isSplit in
+            if isSplit {
+                splitLayout
+            } else {
+                singleColumn
+            }
+        }
+        .background(Theme.groupedBackground)
+        .navigationTitle("Reading Stats")
+    }
+
+    // MARK: - One column (iPhone, Duo outer screen, inner portrait)
+
+    private var singleColumn: some View {
+        // The outer screen shows the title large, as in the design; iPhone keeps today's inline title.
+        let titleMode: NavigationBarItem.TitleDisplayMode = isOuterScreen ? .large : .inline
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Picker("Range", selection: $range) {
-                    ForEach(Range.allCases) { Text($0.rawValue.capitalized).tag($0) }
-                }
-                .pickerStyle(.segmented)
-
+                rangePicker
                 chartCard
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    Tile(value: "\(volumesThisYear)", unit: "", label: "volumes finished this year")
-                    Tile(value: pagesThisYear.formatted(), unit: "", label: "pages this year")
-                    Tile(value: "\(ReadingStats.streak(sessions))", unit: "days", label: "day streak · best \(ReadingStats.bestStreak(sessions))")
-                    Tile(value: "\(Int(averageSitting / 60))", unit: "min", label: "average sitting")
-                }
-
-                if !mostRead.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionTitle("Most Read This Year")
-                        VStack(spacing: 0) {
-                            ForEach(Array(mostRead.prefix(5).enumerated()), id: \.element.id) { i, item in
-                                if i > 0 { Divider().padding(.leading, 64) }
-                                HStack(spacing: 12) {
-                                    CoverView(urls: item.series.coverURLs, title: item.series.title(settings.titleLanguage), width: 36, cornerRadius: 4)
-                                    Text(item.series.title(settings.titleLanguage)).font(.subheadline.weight(.semibold))
-                                    Spacer()
-                                    Text(durationText(item.seconds)).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                            }
-                        }
-                        .cardBackground()
-                    }
-                }
+                tiles
+                mostReadSection(limit: isOuterScreen ? 2 : 5)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 30)
         }
-        .background(Theme.groupedBackground)
-        .navigationTitle("Reading Stats")
+        .navigationBarTitleDisplayMode(titleMode)
+    }
+
+    // MARK: - Two panes at the fold (Duo inner screen in landscape)
+
+    private var splitLayout: some View {
+        FoldSplit {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    PaneTitle("Reading Stats")
+                    rangePicker
+                    chartCard
+                }
+                .padding(.leading, 22)
+                .padding(.trailing, 12)
+                .padding(.top, 24)
+                .padding(.bottom, 30)
+            }
+        } trailing: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    tiles
+                    mostReadSection(limit: 3)
+                    footnote
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 24)
+                .padding(.bottom, 30)
+            }
+        }
+        // The heading is drawn in the leading pane; Back stays in the bar column.
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
+    }
+
+    // MARK: - Pieces
+
+    private var rangePicker: some View {
+        Picker("Range", selection: $range) {
+            ForEach(Range.allCases) { Text($0.rawValue.capitalized).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private var tiles: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            Tile(value: "\(volumesThisYear)", unit: "", label: "volumes finished this year")
+            Tile(value: pagesThisYear.formatted(), unit: "", label: "pages this year")
+            Tile(value: "\(ReadingStats.streak(sessions))", unit: "days", label: "day streak · best \(ReadingStats.bestStreak(sessions))")
+            Tile(value: "\(Int(averageSitting / 60))", unit: "min", label: "average sitting")
+        }
+    }
+
+    @ViewBuilder
+    private func mostReadSection(limit: Int) -> some View {
+        let items = Array(mostRead.prefix(limit))
+        if let top = items.first {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle("Most Read This Year")
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        MostReadRow(series: item.series, seconds: item.seconds, fraction: item.seconds / max(top.seconds, 1))
+                    }
+                }
+                .padding(.vertical, 4)
+                .cardBackground(cornerRadius: 18)
+            }
+        }
+    }
+
+    private var footnote: some View {
+        Text("Time counts while a volume is open in the reader. VoiceOver reads the chart as an audio graph.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var chartCard: some View {
         let data = range == .year ? monthly : ReadingStats.minutesPerDay(sessions, days: range.days)
         let total = rangeSessions.reduce(0) { $0 + $1.seconds }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Minutes read").font(.subheadline.weight(.semibold))
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Minutes read").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
                     Text(rangeLabel).font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Text(durationText(total)).font(.title2.weight(.bold)).monospacedDigit()
+                Text(durationText(total)).font(.title.weight(.bold)).monospacedDigit()
             }
             Chart(data, id: \.date) { d in
                 BarMark(x: .value("Day", d.date, unit: range == .year ? .month : .day), y: .value("Minutes", d.minutes))
@@ -193,6 +262,49 @@ struct StatsView: View {
         let end = Date()
         let start = Calendar.current.date(byAdding: .day, value: -(range.days - 1), to: end) ?? end
         return "\(start.formatted(.dateTime.month(.abbreviated).day()))–\(end.formatted(.dateTime.month(.abbreviated).day()))"
+    }
+}
+
+/// A series in Most Read: cover, title and time, and a bar against the series read most.
+private struct MostReadRow: View {
+    let series: Series
+    let seconds: Double
+    /// 0–1, this series' time over the top series' time.
+    let fraction: Double
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        let title = series.title(settings.titleLanguage)
+        HStack(spacing: 12) {
+            CoverView(urls: series.coverURLs, title: title, width: 28, cornerRadius: 3)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(durationText(seconds)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                }
+                ShareBar(fraction: fraction)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(durationText(seconds))
+    }
+}
+
+/// An accent bar filled to `fraction` of the row's width.
+private struct ShareBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule()
+                .fill(Theme.accent)
+                .frame(width: max(8, proxy.size.width * min(max(fraction, 0), 1)))
+        }
+        .frame(height: 8)
     }
 }
 

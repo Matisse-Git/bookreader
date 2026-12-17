@@ -147,6 +147,26 @@ extension SectionTitle where Trailing == EmptyView {
     }
 }
 
+/// The big title at the top of a pane on the Duo's open inner screen, where the screen's title sits in the
+/// content (the bars are in the column) rather than in a navigation bar.
+struct PaneTitle: View {
+    var title: String
+    var font: Font = .largeTitle
+
+    init(_ title: String, font: Font = .largeTitle) {
+        self.title = title
+        self.font = font
+    }
+
+    var body: some View {
+        Text(title)
+            .font(font.weight(.heavy))
+            .kerning(-0.5)
+            .lineLimit(2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// Filter chip: filled when selected.
 struct Chip: View {
     var title: String

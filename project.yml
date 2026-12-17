@@ -2,7 +2,7 @@ name: BookReader
 options:
   bundleIdPrefix: io.github.matisse-git
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "27.1"
   createIntermediateGroups: true
   developmentLanguage: en
 settings:

@@ -2,15 +2,36 @@ import SwiftData
 import SwiftUI
 
 /// Series whose files didn't match AniList confidently.
+///
+/// iPhone and the Duo's outer screen: stacked cards. Open inner screen in landscape (and a landscape iPad):
+/// the queue on the leading side and "Choose a match" for the selected file on the trailing side.
 struct NeedsReviewView: View {
     @Query(filter: #Predicate<Series> { $0.matchStateRaw == "needsReview" }, sort: \Series.addedAt) private var series: [Series]
+    @State private var selectedID: UUID?
+
+    /// The chosen file, or the first one; moves on by itself when the chosen one is resolved.
+    private var selected: Series? {
+        series.first { $0.id == selectedID } ?? series.first
+    }
 
     var body: some View {
+        FoldReader { isSplit in
+            if isSplit, let selected {
+                splitLayout(selected)
+            } else {
+                singleColumn
+            }
+        }
+        .background(Theme.groupedBackground)
+        .navigationTitle("Needs Review")
+    }
+
+    // MARK: - One column
+
+    private var singleColumn: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("These files didn’t match confidently. Pick the right series, or keep them unmatched.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                intro
                 if series.isEmpty {
                     ContentUnavailableView("All Matched", systemImage: "checkmark.seal",
                                            description: Text("New files that need a decision show up here."))
@@ -20,17 +41,72 @@ struct NeedsReviewView: View {
                     ReviewCard(series: s)
                 }
                 if !series.isEmpty {
-                    Text("Unmatched files stay readable, with a cover made from their first page. Match them any time from the series menu.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    footnote
                         .padding(.horizontal, 4)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 30)
         }
-        .background(Theme.groupedBackground)
-        .navigationTitle("Needs Review")
+    }
+
+    private var intro: some View {
+        Text("These files didn’t match confidently. Pick the right series, or keep them unmatched.")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+    }
+
+    private var footnote: some View {
+        Text("Unmatched files stay readable, with a cover made from their first page. Match them any time from the series menu.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Two panes at the fold
+
+    private func splitLayout(_ current: Series) -> some View {
+        FoldSplit {
+            ScrollView {
+                queue(current)
+                    .padding(.leading, 22)
+                    .padding(.trailing, 14)
+                    .padding(.top, 24)
+                    .padding(.bottom, 24)
+            }
+        } trailing: {
+            MatchChooser(series: current)
+                .id(current.id)
+                .padding(.trailing, 12)
+                .padding(.vertical, 10)
+        }
+        // The title is drawn in the leading pane, so both panes start at the same height.
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(removing: .title)
+    }
+
+    private func queue(_ current: Series) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PaneTitle("Needs Review")
+            intro
+                .padding(.top, 4)
+            VStack(spacing: 0) {
+                ForEach(series) { s in
+                    ReviewQueueRow(series: s, isSelected: s.id == current.id) {
+                        selectedID = s.id
+                    }
+                    if s.id != series.last?.id {
+                        Divider().padding(.leading, 66)
+                    }
+                }
+            }
+            .cardBackground(cornerRadius: 16)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.top, 16)
+            footnote
+                .padding(.top, 22)
+                .padding(.horizontal, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

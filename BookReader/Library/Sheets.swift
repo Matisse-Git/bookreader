@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 // MARK: - Change match
 
@@ -79,11 +80,17 @@ struct ChangeMatchSheet: View {
                     }
                 }
                 Section {
+                    Button("Paste an AniList Link Instead") { pasteLink() }
+                        .fontWeight(.semibold)
                 } footer: {
-                    Text("Paste an AniList link in the search field to use it instead. Progress, volume numbers and status stay as they are. Only the title, cover art and details change.")
+                    Text("Progress, volume numbers and status stay as they are. Only the title, cover art and details change.")
                 }
             }
             .listStyle(.insetGrouped)
+            .disabled(applying)
+            .overlay {
+                if applying { applyingIndicator }
+            }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search AniList or paste a link")
             .onSubmit(of: .search) { Task { await search() } }
             .task(id: format) { await search() }
@@ -93,11 +100,13 @@ struct ChangeMatchSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Label("Close", systemImage: "xmark") }
                 }
+                // Always a title and a symbol, so it stays in the bar column on the Duo while matching;
+                // progress shows over the list instead.
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task { await apply() }
                     } label: {
-                        if applying { ProgressView() } else { Label("Use this match", systemImage: "checkmark") }
+                        Label("Use this match", systemImage: "checkmark")
                     }
                     .disabled(selected == nil || selected == series.anilistID || applying)
                 }
@@ -106,6 +115,27 @@ struct ChangeMatchSheet: View {
         .onAppear {
             if query.isEmpty { query = series.anilistID == nil ? series.fileTitle : series.title(.romaji) }
         }
+    }
+
+    private var applyingIndicator: some View {
+        VStack(spacing: 10) {
+            ProgressView()
+            Text("Matching…").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private func pasteLink() {
+        let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard text.contains("anilist.co") else {
+            error = "Copy a link from anilist.co first, then paste it here."
+            results = []
+            return
+        }
+        query = text
+        Task { await search() }
     }
 
     private var fileSummary: String {
@@ -261,6 +291,7 @@ struct EditSeriesSheet: View {
                     merging = false
                     dismiss()
                 }
+                .trailingSheet()
             }
             .alert("New Series", isPresented: $moving) {
                 TextField("Series name", text: $newSeriesName)
@@ -530,21 +561,27 @@ struct ImportSheet: View {
             }
             .navigationTitle("Import")
             .navigationBarTitleDisplayMode(.inline)
+            // Review is a button in the sheet, as labelled buttons stay out of the bar column on the Duo.
+            .safeAreaInset(edge: .bottom) {
+                if importer.reviewCount > 0 { reviewButton }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Label("Close and keep importing", systemImage: "xmark") }
                 }
-                if importer.reviewCount > 0 {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Review \(importer.reviewCount)") {
-                            router.tab = .review
-                            dismiss()
-                        }
-                    }
-                }
             }
         }
         .onDisappear { importer.clearFinishedJobs() }
+    }
+
+    private var reviewButton: some View {
+        let n = importer.reviewCount
+        return ProminentButton(title: "Review \(n) File\(n == 1 ? "" : "s")") {
+            router.tab = .review
+            dismiss()
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
     }
 }
 

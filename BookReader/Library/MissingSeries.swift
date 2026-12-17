@@ -187,51 +187,21 @@ private struct MissingSeriesPage: View {
         return total > 0 && total < 500 ? total : nil
     }
 
+    /// One column on iPhone, the Duo's outer screen and its inner screen in portrait. On the open inner
+    /// screen the series sits on the leading half and its volumes on the trailing half.
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                if route.server { serverCard }
-                if let summary = shown?.plainDescription, !summary.isEmpty {
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(showFullSummary ? nil : 3)
-                        .onTapGesture { withAnimation { showFullSummary.toggle() } }
-                }
-                volumesSection
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 30)
+        FoldSplit {
+            ScrollView { infoPane }
+        } trailing: {
+            ScrollView { volumesPane }
+        } single: {
+            ScrollView { singleColumn }
         }
-        .background(alignment: .top) {
-            CachedImage(urls: shown?.coverURL.map { [$0] } ?? [], maxPixel: 300) { Color.clear }
-                .frame(height: 420)
-                .blur(radius: 50)
-                .saturation(0)
-                .opacity(0.4)
-                .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
+        .background(alignment: .top) { backdrop }
         .background(Theme.groupedBackground)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let entry {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("I Have This…", systemImage: "link") { linking = entry }
-                        Button("Don’t Show in Library", systemImage: "eye.slash") {
-                            shelf.hide(entry.id)
-                            dismiss()
-                        }
-                    } label: {
-                        Label("More", systemImage: "ellipsis")
-                    }
-                }
-            }
-        }
+        .toolbar { toolbarContent }
         .task { await load() }
         .fileImporter(isPresented: Binding(get: { adding != nil }, set: { if !$0 { adding = nil } }),
                       allowedContentTypes: ImportTypes.all, allowsMultipleSelection: adding?.number == nil) { result in
@@ -249,6 +219,76 @@ private struct MissingSeriesPage: View {
         .pcPathAlert($note)
         .sheet(item: $linking) { entry in
             LinkSeriesSheet(entry: entry, server: route.server)
+        }
+    }
+
+    private var singleColumn: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            header
+            if route.server { serverCard }
+            summary
+            volumesSection(columns: VolumeGrid.single)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 30)
+    }
+
+    /// The leading half beside the fold, 22 pt from the screen edge and 24 pt from the crease.
+    private var infoPane: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            header
+            if route.server { serverCard }
+            summary
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 22)
+        .padding(.trailing, 12)
+        .padding(.bottom, 30)
+    }
+
+    /// The trailing half beside the fold: every volume, four to a row.
+    private var volumesPane: some View {
+        volumesSection(columns: VolumeGrid.pane)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 30)
+    }
+
+    /// I Have This… and Don’t Show in Library go in the system's overflow menu, at the end of the column.
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if let entry {
+            ToolbarOverflowMenu {
+                Button("I Have This…", systemImage: "link") { linking = entry }
+                Button("Don’t Show in Library", systemImage: "eye.slash") {
+                    shelf.hide(entry.id)
+                    dismiss()
+                }
+            }
+        }
+    }
+
+    private var backdrop: some View {
+        CachedImage(urls: shown?.coverURL.map { [$0] } ?? [], maxPixel: 300) { Color.clear }
+            .frame(height: 420)
+            .blur(radius: 50)
+            .saturation(0)
+            .opacity(0.4)
+            .mask(LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom))
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var summary: some View {
+        if let text = shown?.plainDescription, !text.isEmpty {
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(showFullSummary ? nil : 3)
+                .onTapGesture { withAnimation { showFullSummary.toggle() } }
         }
     }
 
@@ -322,11 +362,11 @@ private struct MissingSeriesPage: View {
         .cardBackground(cornerRadius: 18)
     }
 
-    private var volumesSection: some View {
+    private func volumesSection(columns: [GridItem]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Volumes").font(.title3.weight(.bold))
             if let total = totalVolumes {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 140), spacing: 14, alignment: .top)], spacing: 18) {
+                LazyVGrid(columns: columns, spacing: 18) {
                     ForEach(1...total, id: \.self) { n in
                         MissingVolumeTile(number: n, coverURL: covers[String(n)], seriesTitle: title, canAdd: !route.server) {
                             if route.server {
@@ -406,6 +446,7 @@ struct LinkSeriesSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .trailingSheet()
     }
 
     private func detail(_ s: Series) -> String {

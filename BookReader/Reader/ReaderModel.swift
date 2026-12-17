@@ -64,7 +64,12 @@ final class ReaderModel {
     /// Each position is one screen: one page, or two in a landscape spread (reading order).
     var positions: [[Int]] = []
     var positionIndex = 0
+    /// The screen is wider than tall. With the Auto layout that means two-page spreads.
     var isLandscape = false
+    /// One page or two, remembered per series.
+    private(set) var pageLayout: PageLayout = .auto
+    /// Pair one page later than usual, for books whose spreads would otherwise split across the fold.
+    private(set) var shiftsPairing = false
     var controlsVisible = false
     var showGrid = false
     var showSettings = false
@@ -74,6 +79,23 @@ final class ReaderModel {
     private var pageSizes: [Int: CGSize] = [:]
     /// Width ÷ height of a typical page. The page curl's leaf is cut to this shape.
     var pageAspect: CGFloat = 0.7
+
+    /// Set by the reader's chrome: the bars sit in the trailing column (iPhone Duo outer screen, and the
+    /// inner screen in landscape) rather than along the top and bottom.
+    var usesColumn = false
+    /// Room the status bar and the bar column take. Views hosted by UIKit (the end card in the page view)
+    /// don't get SwiftUI's safe area, so they read it here.
+    var chromeInsets = EdgeInsets()
+    /// Where the fold runs, in window coordinates, when it runs top to bottom. Spreads meet there.
+    var foldX: CGFloat?
+
+    /// The part of a wide page on screen while it pans (fractions of its width), for the little map.
+    struct WidePan: Equatable {
+        var start: CGFloat
+        var length: CGFloat
+    }
+    /// By page. Set by the page view while a wide page fits the height on a narrow screen.
+    var widePans: [Int: WidePan] = [:]
 
     @ObservationIgnored private var remoteBook: RemoteBook?
     private var sessionStart = Date()
@@ -90,11 +112,22 @@ final class ReaderModel {
         self.sync = sync
         self.account = account
         self.context = context
+        self.pageLayout = settings.pageLayout(for: volume.series?.id)
+        self.shiftsPairing = settings.shiftsPairing(for: volume.series?.id)
     }
 
     var series: Series? { volume.series }
     var isRTL: Bool { settings.readingDirection == .rightToLeft }
     var isStrip: Bool { series?.isStrip ?? false }
+    /// Two pages side by side. Long strips never pair pages.
+    var showsSpreads: Bool {
+        guard !isStrip else { return false }
+        switch pageLayout {
+        case .auto: return isLandscape
+        case .single: return false
+        case .spread: return true
+        }
+    }
     var atEnd: Bool { positionIndex >= positions.count }
     var currentPage: Int { atEnd ? max(0, pageCount - 1) : (positions[positionIndex].first ?? 0) }
     var title: String { series?.title(settings.titleLanguage) ?? volume.fileName }
@@ -173,10 +206,39 @@ final class ReaderModel {
     func setLandscape(_ landscape: Bool) {
         guard landscape != isLandscape else { return }
         isLandscape = landscape
+        relayout()
+    }
+
+    func setPageLayout(_ layout: PageLayout) {
+        guard layout != pageLayout else { return }
+        pageLayout = layout
+        settings.setPageLayout(layout, for: series?.id)
+        relayout()
+    }
+
+    func setShiftsPairing(_ shifted: Bool) {
+        guard shifted != shiftsPairing else { return }
+        shiftsPairing = shifted
+        settings.setShiftsPairing(shifted, for: series?.id)
+        relayout()
+    }
+
+    /// Long Strip on or off for this series.
+    func setStrip(_ strip: Bool) {
+        guard let series, series.isStrip != strip else { return }
+        let page = currentPage
+        series.isStrip = strip
+        try? context.save()
+        home?.changed(series)
+        relayout(keepingPage: page)
+    }
+
+    /// Regroups the pages after the screen or a layout setting changed, keeping the current page.
+    private func relayout(keepingPage page: Int? = nil) {
         guard loader != nil else { return }
-        rebuildPositions(keepingPage: currentPage)
+        rebuildPositions(keepingPage: page ?? currentPage)
         pagedController?.reload()
-        if landscape && pageSizes.isEmpty { Task { await measurePages() } }
+        if showsSpreads && pageSizes.isEmpty { Task { await measurePages() } }
     }
 
     /// Wide pages stay alone in a spread, so landscape pairing needs every page's shape;
@@ -197,7 +259,7 @@ final class ReaderModel {
         pageSizes = sizes
         let tall = sizes.values.filter { $0.height > 0 && $0.width < $0.height * 1.1 }.map { $0.width / $0.height }.sorted()
         if !tall.isEmpty { pageAspect = tall[tall.count / 2] }
-        if isLandscape { rebuildPositions(keepingPage: currentPage) }
+        if showsSpreads { rebuildPositions(keepingPage: currentPage) }
         pagedController?.reload()
     }
 
@@ -206,25 +268,38 @@ final class ReaderModel {
         return s.width > s.height * 1.1
     }
 
+    /// Width ÷ height of a page once it has been measured.
+    func aspect(ofPage page: Int) -> CGFloat? {
+        guard let s = pageSizes[page], s.height > 0 else { return nil }
+        return s.width / s.height
+    }
+
     func rebuildPositions(keepingPage page: Int) {
-        var result: [[Int]] = []
-        if isLandscape && pageCount > 1 {
-            result.append([0])
-            var i = 1
-            while i < pageCount {
-                if isWide(i) || i + 1 >= pageCount || isWide(i + 1) {
-                    result.append([i])
-                    i += 1
-                } else {
-                    result.append([i, i + 1])
-                    i += 2
-                }
-            }
-        } else {
-            result = (0..<pageCount).map { [$0] }
-        }
+        let result = pairing(spreads: showsSpreads)
         positions = result
         positionIndex = result.firstIndex { $0.contains(page) } ?? 0
+    }
+
+    /// The pages of each screen. In spreads the cover stands alone, then pages pair up; a wide page
+    /// stands alone and pairing starts again after it. Shifting the pairing leaves page 2 alone too.
+    func pairing(spreads: Bool) -> [[Int]] {
+        guard spreads && pageCount > 1 else { return (0..<pageCount).map { [$0] } }
+        var result: [[Int]] = [[0]]
+        var i = 1
+        if shiftsPairing {
+            result.append([1])
+            i = 2
+        }
+        while i < pageCount {
+            if isWide(i) || i + 1 >= pageCount || isWide(i + 1) {
+                result.append([i])
+                i += 1
+            } else {
+                result.append([i, i + 1])
+                i += 2
+            }
+        }
+        return result
     }
 
     func position(ofPage page: Int) -> Int {
@@ -318,6 +393,15 @@ final class ReaderModel {
     }
 
     var sittingSeconds: Double { Date().timeIntervalSince(sessionStart) }
+
+    /// A rough "28 min left": time spent so far per page read, times the pages still to go.
+    var minutesLeft: Int? {
+        let read = currentPage + 1
+        let seconds = volume.readingSeconds + sittingSeconds
+        guard read > 1, pageCount > read, seconds > 30 else { return nil }
+        let left = seconds / Double(read) * Double(pageCount - read) / 60
+        return max(1, Int(left.rounded()))
+    }
 
     /// Records this sitting for Reading Now and stats.
     func endSession() {
