@@ -514,6 +514,8 @@ struct LibraryView: View {
         return Chip(title: title, isOn: onlyDownloaded) {
             status = nil
             downloadedOnly.toggle()
+            // Downloaded hides missing series and the Owned/All/Missing picker, so Missing can't stay picked.
+            if downloadedOnly { ownership = .all }
         }
     }
 

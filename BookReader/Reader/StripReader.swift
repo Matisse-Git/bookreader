@@ -61,6 +61,7 @@ struct StripColumnLayout: Equatable {
 private struct StripScroll: View {
     @Bindable var model: ReaderModel
     @State private var visible: Int?
+    @State private var atBottom = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -68,6 +69,20 @@ private struct StripScroll: View {
                 StripPages(model: model)
             }
             .scrollPosition(id: $visible, anchor: .top)
+            // The end card sits at the bottom and never reaches the top anchor, so reaching the bottom
+            // is what marks the end (and keeps Close on screen), as in the two columns.
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                let offset = geo.contentOffset.y + geo.contentInsets.top
+                let viewport = geo.containerSize.height
+                return geo.contentSize.height > viewport && offset >= geo.contentSize.height - viewport - 2
+            } action: { _, bottom in
+                atBottom = bottom
+                if bottom {
+                    model.didShow(position: model.positions.count)
+                } else if let v = visible {
+                    model.didShow(position: model.position(ofPage: min(v, max(0, model.pageCount - 1))))
+                }
+            }
             .onTapGesture {
                 model.toggleStripControls()
             }
@@ -75,7 +90,7 @@ private struct StripScroll: View {
                 proxy.scrollTo(model.currentPage, anchor: .top)
             }
             .onChange(of: visible) { _, v in
-                guard let v else { return }
+                guard let v, !atBottom else { return }
                 if v >= model.pageCount {
                     model.didShow(position: model.positions.count)
                 } else {

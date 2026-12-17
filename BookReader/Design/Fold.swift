@@ -26,6 +26,22 @@ enum Fold {
         return windowWidth / 2 - proxy.frame(in: .global).minX
     }
 
+    /// Where two panes meet, for `FoldSplit` and `FoldReader`, or nil for a single column.
+    static func splitX(in proxy: GeometryProxy, windowSize: CGSize) -> CGFloat? {
+        // Landscape is judged on the whole window, not this view: the view's height changes with the
+        // large or inline title, which the split itself picks, so the layout could flip back and forth.
+        let window = windowSize.width > 0 && windowSize.height > 0 ? windowSize : proxy.size
+        guard window.width > window.height else { return nil }
+        // Without a hinge, only a window with room for two panes splits at its middle (600 pt, as in
+        // ReaderLayout.isWideWindow and OrientationLock.isWide). A regular iPhone left sideways, say on
+        // the way back from the reader, keeps its single column and its scroll position.
+        if proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty,
+           min(window.width, window.height) < 600 {
+            return nil
+        }
+        return x(in: proxy, windowWidth: windowSize.width)
+    }
+
     /// Launch with -foldDebug to print what the split sees, for checking the layout on CI screenshots.
     static let showsDebug = ProcessInfo.processInfo.arguments.contains("-foldDebug")
 
@@ -131,7 +147,7 @@ struct FoldSplit<Leading: View, Trailing: View, Single: View>: View {
 
     private func split(_ proxy: GeometryProxy) -> (leading: CGFloat, trailing: CGFloat)? {
         let size = proxy.size
-        guard size.width > size.height, let foldX = Fold.x(in: proxy, windowWidth: windowSize.width) else { return nil }
+        guard let foldX = Fold.splitX(in: proxy, windowSize: windowSize) else { return nil }
         let leading = foldX - Fold.gutter
         let trailing = size.width - foldX - Fold.gutter
         guard leading >= minimumPaneWidth, trailing >= minimumPaneWidth else { return nil }
@@ -162,7 +178,7 @@ struct FoldReader<Content: View>: View {
 
     private func isSplit(_ proxy: GeometryProxy) -> Bool {
         let size = proxy.size
-        guard size.width > size.height, let foldX = Fold.x(in: proxy, windowWidth: windowSize.width) else { return false }
+        guard let foldX = Fold.splitX(in: proxy, windowSize: windowSize) else { return false }
         return foldX - Fold.gutter >= minimumPaneWidth && size.width - foldX - Fold.gutter >= minimumPaneWidth
     }
 }

@@ -92,7 +92,10 @@ struct SearchView: View {
     }
 
     private var genres: [String] {
-        Set(visibleSeries.flatMap(\.genres)).sorted()
+        var all = Set(visibleSeries.flatMap(\.genres))
+        // The picked genre keeps its chip even if no series has it any more, so it can still be turned off.
+        if let genre { all.insert(genre) }
+        return all.sorted()
     }
 
     private var recentSearches: [String] {

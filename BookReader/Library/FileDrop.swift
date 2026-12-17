@@ -26,7 +26,11 @@ extension View {
     func importsDroppedFiles(_ importer: ImportManager, isEnabled: Bool = true) -> some View {
         dropDestination(for: DroppedFile.self, isEnabled: isEnabled) { files, _ in
             guard !files.isEmpty else { return }
-            importer.importPicked(files.map(\.url))
+            let urls = files.map(\.url)
+            // Each drop sits in its own tmp/Dropped/<UUID> folder; once it is in the library that copy is not needed.
+            importer.importPicked(urls) {
+                for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            }
         }
     }
 }

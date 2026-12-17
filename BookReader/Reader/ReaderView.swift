@@ -54,6 +54,9 @@ struct ReaderView: View {
             OrientationLock.allowLandscape(true)
         }
         .onDisappear {
+            // Pages and Chapters as a full-screen cover hides the reader too; it only closes when the
+            // router lets go of this volume (Close, or the next volume), so keep the session going till then.
+            if router.readingVolume?.id == volume.id { return }
             UIApplication.shared.isIdleTimerDisabled = false
             OrientationLock.allowLandscape(false)
             model?.endSession()

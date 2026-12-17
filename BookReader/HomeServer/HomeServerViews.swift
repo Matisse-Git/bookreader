@@ -104,8 +104,6 @@ struct ConnectServerView: View {
     @State private var code = ""
     @State private var working = false
     @State private var error: String?
-    /// Bumped to start the camera in the trailing half again after a code that couldn't be used.
-    @State private var scanAttempt = 0
     @FocusState private var codeFocused: Bool
 
     private var target: PairLink? { scanned ?? link }
@@ -309,7 +307,6 @@ struct ConnectServerView: View {
     @ViewBuilder private var cameraContent: some View {
         if target == nil && DataScannerViewController.isSupported {
             QRScanner(found: handleScan)
-                .id(scanAttempt)
                 .accessibilityLabel("Camera")
         } else {
             Image(systemName: target == nil ? "qrcode.viewfinder" : "checkmark.circle")
@@ -348,8 +345,8 @@ struct ConnectServerView: View {
             error = nil
             Task { await pair() }
         } else {
+            // The camera keeps running and ignores this code from now on, so there's nothing to restart.
             error = "That QR code isn’t from BookReader Server."
-            scanAttempt += 1
         }
     }
 
@@ -429,16 +426,25 @@ private struct QRScanner: UIViewControllerRepresentable {
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         let found: (String) -> Void
         private var done = false
+        /// A bookreader:// code that isn't a pair link, reported once so it doesn't fire again while it stays in view.
+        private var rejected: String?
         init(found: @escaping (String) -> Void) { self.found = found }
 
         func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
             guard !done else { return }
             for item in addedItems {
                 if case let .barcode(code) = item, let value = code.payloadStringValue, value.hasPrefix("bookreader://") {
-                    done = true
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    found(value)
-                    return
+                    if PairLink(string: value) != nil {
+                        done = true
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        found(value)
+                        return
+                    }
+                    // Keep scanning, so a good code can still be picked up, but only report this bad one once.
+                    if value != rejected {
+                        rejected = value
+                        found(value)
+                    }
                 }
             }
         }

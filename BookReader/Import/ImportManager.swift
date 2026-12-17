@@ -77,7 +77,8 @@ final class ImportManager {
     // MARK: Entry points
 
     /// Files and folders picked in the Files sheet. They're copied into the app's Documents folder.
-    func importPicked(_ urls: [URL]) {
+    /// `afterCopy` runs once every file has been copied in (dropped files use it to clear their temporary copies).
+    func importPicked(_ urls: [URL], afterCopy: (@Sendable () -> Void)? = nil) {
         let showSheetForThis = urls.count > 3 || !settings.hasImportedBefore
         Task {
             var copied: [(URL, String)] = []
@@ -92,6 +93,7 @@ final class ImportManager {
                 }
                 if let dest = await Self.copyIn(url) { copied.append((dest, name)) }
             }
+            afterCopy?()
             enqueue(copied, source: "Files", showSheet: showSheetForThis)
         }
     }

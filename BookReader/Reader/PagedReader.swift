@@ -99,6 +99,8 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
             for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
                 let swipe = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
                 swipe.direction = direction
+                // Lets a pannable or zoomed page's own drag see the swipe too; handleSwipe turns at its edge.
+                swipe.delegate = self
                 view.addGestureRecognizer(swipe)
             }
         }
@@ -302,21 +304,45 @@ final class PagedReaderController: UIViewController, UIPageViewControllerDataSou
     /// None: a swipe toward the spine of the book turns forward, like dragging the page.
     @objc private func handleSwipe(_ g: UISwipeGestureRecognizer) {
         let towardRight = g.direction == .right
+        // A wide page or a zoomed one pans first; the swipe turns once it can't move further that way.
+        guard !pageCanScroll(towardRight: towardRight) else { return }
         model.turn(forward: towardRight == model.isRTL)
     }
 
+    /// Where the page on screen was scrolled to when the swipe started, before its own drag moved it.
+    private var swipeStartX: CGFloat?
+
+    private var currentPageScrollView: UIScrollView? {
+        (pageVC.viewControllers?.first as? PageImageController)?.pageScrollView
+    }
+
+    /// The page on screen could still scroll the way the finger moved (toward the right shows its left part).
+    private func pageCanScroll(towardRight: Bool) -> Bool {
+        guard let sv = currentPageScrollView else { return false }
+        let maxX = sv.contentSize.width - sv.bounds.width
+        guard maxX > 1 else { return false }
+        let x = swipeStartX ?? sv.contentOffset.x
+        return towardRight ? x > 1 : x < maxX - 1
+    }
+
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        false
+        // None: the swipe and the page's own pan both follow the finger.
+        g is UISwipeGestureRecognizer && other.view is UIScrollView
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
         // Wait for a page's double-tap zoom before treating a tap as a single tap.
-        (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
+        g is UITapGestureRecognizer && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if g is UISwipeGestureRecognizer {
+            // Swipes work everywhere, the end card too (back to the last page).
+            swipeStartX = currentPageScrollView?.contentOffset.x
+            return true
+        }
         // Taps on the end card's buttons belong to the card.
-        !(touch.view is UIControl) && !(pageVC.viewControllers ?? []).contains { $0 is PositionedHost }
+        return !(touch.view is UIControl) && !(pageVC.viewControllers ?? []).contains { $0 is PositionedHost }
     }
 }
 
@@ -425,6 +451,8 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
     private var panStartSet = false
 
     var pages: [Int] { pieces.map(\.page) }
+    /// The None page turn checks it before a swipe turns the page.
+    var pageScrollView: UIScrollView { scrollView }
 
     init(position: Int, order: Int, pieces: [Piece], alignment: Alignment, model: ReaderModel) {
         self.position = position
@@ -547,6 +575,9 @@ final class PageImageController: UIViewController, UIScrollViewDelegate, BookLea
             layoutWidePan(aspect: aspects[0], in: bounds)
             return
         }
+        // Coming back from a panned wide page (double-tap to fit width), the old offset would keep
+        // the page off screen, the right-to-left start most of all.
+        if scrollView.zoomScale == 1 { scrollView.contentOffset = .zero }
         if alignment == .seam && aspects.count == 2 {
             layoutSeam(aspects: aspects, in: bounds)
             return

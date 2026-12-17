@@ -30,6 +30,7 @@ struct SeriesDetailView: View {
     @State private var pcNote: PCPathNote?
     @State private var problemVolume: Volume?
     @State private var showFullSummary = false
+    @State private var confirmRemoveDownloads = false
     /// Magazines: the year whose issues are shown (nil shows every year), and the order.
     @State private var year: Int?
     @State private var newestFirst = true
@@ -88,7 +89,11 @@ struct SeriesDetailView: View {
 
     /// The issues shown, in the order picked under Sort.
     private var issues: [Volume] {
-        let shown = series.sortedVolumes.filter { year == nil || $0.issueYear == year }
+        // A year only filters while its chip is on screen, so a year whose issues are gone (or the last
+        // year left, when the chips hide) can't leave the grid empty with nothing to clear it.
+        let years = issueYears
+        let active: Int? = (years.count > 1 && years.contains(where: { $0.year == year })) ? year : nil
+        let shown = series.sortedVolumes.filter { active == nil || $0.issueYear == active }
         let newest = shown.sorted(by: Self.newer)
         return newestFirst ? newest : Array(newest.reversed())
     }
@@ -130,6 +135,12 @@ struct SeriesDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarContent }
         .removeSeriesDialog($removing) { dismiss() }
+        .confirmationDialog("Remove downloads of \(title)?", isPresented: $confirmRemoveDownloads, titleVisibility: .visible) {
+            Button("Remove Downloads", role: .destructive) { home.removeDownloads(series) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The volumes stay on your home server and can be downloaded again.")
+        }
         .fileImporter(isPresented: Binding(get: { addingNumber != nil }, set: { if !$0 { addingNumber = nil } }),
                       allowedContentTypes: ImportTypes.all) { result in
             if case .success(let url) = result, let n = addingNumber, !series.isRemote {
@@ -248,7 +259,8 @@ struct SeriesDetailView: View {
 
     private var downloadButton: some View {
         Button {
-            if allDownloaded { home.removeDownloads(series) } else { home.download(series) }
+            // Removing every offline copy is one tap away, so it asks first; downloading doesn't need to.
+            if allDownloaded { confirmRemoveDownloads = true } else { home.download(series) }
         } label: {
             Label(allDownloaded ? "Remove Download" : "Download for Offline",
                   systemImage: allDownloaded ? "arrow.down.circle.fill" : "arrow.down.circle")
