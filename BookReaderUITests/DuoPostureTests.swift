@@ -107,7 +107,7 @@ final class DuoPostureTests: XCTestCase {
         sleep(3)
 
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "-foldDebug"]
+        app.launchArguments = ["-demo"]
         app.launch()
         sleep(3)
         snap(app, "20-open-library")
@@ -137,10 +137,17 @@ final class DuoPostureTests: XCTestCase {
         if tab(app, "Library"), tap(element(app, "continue.Tidebreaker")) || tap(app.buttons["Resume"], timeout: 1) {
             sleep(3)
             snap(app, "26-open-reader-spread")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
-            sleep(1)
+            // The middle of the window (not the app's frame, which can describe the outer screen) shows
+            // the controls; the spine sits there, inside the middle tap zone.
+            let window = app.windows.firstMatch
+            let frames = XCTAttachment(string: "app \(app.frame) window \(window.frame)")
+            frames.name = "26-frames"
+            frames.lifetime = .keepAlways
+            add(frames)
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5)).tap()
+            sleep(2)
             snap(app, "27-open-reader-controls")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.42, dy: 0.5)).tap()
             sleep(1)
 
             // Tabletop: half open, held so the fold runs across. Page above, controls below.
