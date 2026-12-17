@@ -75,10 +75,11 @@ jobs:
           set -o pipefail
           xcodebuild test \
             -project BookReader.xcodeproj -scheme BookReader -destination "id=$SIM_UDID" \
+            -skip-testing:BookReaderUITests/DuoPostureTests \
             -resultBundlePath build/Tests.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | xcbeautify --renderer github-actions
 
-      - name: Find ways to fold the Duo simulator
+      - name: Boot the iPhone Duo simulator
         if: always() && env.DUO_UDID != ''
         continue-on-error: true
         timeout-minutes: 15
@@ -87,15 +88,10 @@ jobs:
           xcrun simctl boot "$DUO_UDID" || true
           xcrun simctl bootstatus "$DUO_UDID"
           xcrun simctl ui "$DUO_UDID" appearance dark
-          mkdir -p build/screenshots
-          {
-            echo "== simctl ui"; xcrun simctl ui 2>&1 || true
-            echo "== simctl help ui"; xcrun simctl help ui 2>&1 || true
-            echo "== simctl io"; xcrun simctl help io 2>&1 || true
-            echo "== XCTest headers"
-            DEV="$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer"
-            grep -rn -i "hinge\|posture\|fold\|DeviceDisplay\|innerDisplay\|outerDisplay" "$DEV/Library/Frameworks/XCTest.framework" "$DEV/Library/Frameworks/XCUIAutomation.framework" "$DEV/Library/PrivateFrameworks" 2>/dev/null | grep -v "^Binary" | head -80
-          } > build/screenshots/duo-fold-api.txt 2>&1
+          # Helper that sets the hinge from inside the simulator (simctl has no fold command).
+          xcrun -sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=17.0 -O2 -fobjc-arc \
+            -framework Foundation -framework IOKit .github/scripts/duo_posture.m -o build/duo_posture
+          codesign -f -s - build/duo_posture
 
       - name: Take iPhone Duo screenshots
         if: always() && env.DUO_UDID != ''
@@ -109,10 +105,29 @@ jobs:
             -resultBundlePath build/Duo.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | xcbeautify --renderer github-actions
 
+      - name: Take unfolded iPhone Duo screenshots
+        if: always() && env.DUO_UDID != ''
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          mkdir -p build/screenshots/DuoOpen
+          # Open it flat from the host first, and keep a raw shot of the inner display (screen 3) as evidence.
+          xcrun simctl spawn "$DUO_UDID" "$PWD/build/duo_posture" orient portrait || true
+          xcrun simctl spawn "$DUO_UDID" "$PWD/build/duo_posture" hinge 0 180 1.0 || true
+          sleep 5
+          xcrun simctl io "$DUO_UDID" screenshot --display=3 build/screenshots/DuoOpen/home-inner.png || true
+          xcrun simctl io "$DUO_UDID" screenshot --display=1 build/screenshots/DuoOpen/home-outer.png || true
+          xcodebuild test \
+            -project BookReader.xcodeproj -scheme BookReader -destination "id=$DUO_UDID" \
+            -only-testing:BookReaderUITests/DuoPostureTests \
+            -resultBundlePath build/DuoOpen.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | xcbeautify --renderer github-actions
+
       - name: Export screenshots
         if: always()
         run: |
-          for r in Tests Duo; do
+          for r in Tests Duo DuoOpen; do
             if [ -d build/$r.xcresult ]; then
               mkdir -p build/raw-$r build/screenshots/$r
               xcrun xcresulttool export attachments --path build/$r.xcresult --output-path build/raw-$r || true

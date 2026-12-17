@@ -24,7 +24,13 @@ final class ScreenshotTests: XCTestCase {
 
     private func back(_ app: XCUIApplication) {
         let button = app.navigationBars.buttons.element(boundBy: 0)
-        if button.exists { button.tap() }
+        if button.exists && button.isHittable {
+            button.tap()
+            return
+        }
+        // iPhone Duo: Back sits at the top of the trailing column.
+        let column = app.buttons.matching(NSPredicate(format: "identifier == 'BackButton' OR label == 'Back'")).firstMatch
+        if column.exists { column.tap() }
     }
 
     private func button(_ app: XCUIApplication, startingWith text: String) -> XCUIElement {
@@ -52,8 +58,14 @@ final class ScreenshotTests: XCTestCase {
     }
 
     /// The tab bar minimizes while scrolling down; scrolling back up brings the tabs back.
+    /// On iPhone Duo the tabs sit in the vertical column on the trailing edge, which may not be reported
+    /// as a tab bar, so fall back to any button with that label.
     private func tab(_ app: XCUIApplication, _ name: String) -> Bool {
-        let button = app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", name)
+        var button = app.tabBars.buttons.matching(predicate).firstMatch
+        if !button.waitForExistence(timeout: 2) {
+            button = app.buttons.matching(predicate).firstMatch
+        }
         if !button.waitForExistence(timeout: 2) || !button.isHittable {
             scroll(app, up: false)
             scroll(app, up: false)
