@@ -60,13 +60,15 @@ final class DuoPostureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// XCUIScreen.main stays the outer display, which is off while the Duo is open, so capture the app's
-    /// own window instead, wherever it is.
+    /// XCUIScreen.main stays the outer display, which is off while the Duo is open, so capture every
+    /// screen; the dark one is simply the display that's off.
     private func snap(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        for (index, screen) in XCUIScreen.screens.enumerated() {
+            let attachment = XCTAttachment(screenshot: screen.screenshot())
+            attachment.name = index == 0 ? name : "\(name)-screen\(index)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     @discardableResult
@@ -132,7 +134,7 @@ final class DuoPostureTests: XCTestCase {
             sleep(2)
             snap(app, "25-open-search")
         }
-        if tab(app, "Library"), tap(app.buttons["Resume"]) {
+        if tab(app, "Library"), tap(element(app, "continue.Tidebreaker")) || tap(app.buttons["Resume"], timeout: 1) {
             sleep(3)
             snap(app, "26-open-reader-spread")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()

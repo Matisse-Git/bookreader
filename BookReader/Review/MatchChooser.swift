@@ -176,7 +176,7 @@ struct MatchChooser: View {
             Button {
                 metadata.keepUnmatched(series)
             } label: {
-                Text("Keep Unmatched").frame(maxWidth: .infinity).frame(minHeight: 40)
+                Text("Keep Unmatched").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity).frame(minHeight: 40)
             }
             .buttonStyle(.glass)
             Button {

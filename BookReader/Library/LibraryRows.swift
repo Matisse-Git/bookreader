@@ -30,6 +30,7 @@ struct ContinueListRow: View {
         .cardBackground(cornerRadius: 18)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the reader")
+        .accessibilityIdentifier("continue.\(series.fileTitle)")
     }
 
     private func details(_ volume: Volume?) -> some View {
