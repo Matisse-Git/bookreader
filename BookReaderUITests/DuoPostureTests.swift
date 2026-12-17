@@ -60,8 +60,10 @@ final class DuoPostureTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    private func snap(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    /// XCUIScreen.main stays the outer display, which is off while the Duo is open, so capture the app's
+    /// own window instead, wherever it is.
+    private func snap(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -106,36 +108,36 @@ final class DuoPostureTests: XCTestCase {
         app.launchArguments = ["-demo"]
         app.launch()
         sleep(3)
-        snap("20-open-library")
+        snap(app, "20-open-library")
 
         if tap(element(app, "series.Tidebreaker")) {
             sleep(2)
-            snap("21-open-series")
+            snap(app, "21-open-series")
             back(app)
             sleep(1)
         }
         if tab(app, "Reading Now") {
             sleep(2)
-            snap("22-open-reading-now")
+            snap(app, "22-open-reading-now")
         }
         if tab(app, "Needs Review") {
             sleep(2)
-            snap("23-open-needs-review")
+            snap(app, "23-open-needs-review")
         }
         if tab(app, "Settings") {
             sleep(2)
-            snap("24-open-settings")
+            snap(app, "24-open-settings")
         }
         if tab(app, "Search") {
             sleep(2)
-            snap("25-open-search")
+            snap(app, "25-open-search")
         }
         if tab(app, "Library"), tap(app.buttons["Resume"]) {
             sleep(3)
-            snap("26-open-reader-spread")
+            snap(app, "26-open-reader-spread")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
             sleep(1)
-            snap("27-open-reader-controls")
+            snap(app, "27-open-reader-controls")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
             sleep(1)
 
@@ -143,18 +145,18 @@ final class DuoPostureTests: XCTestCase {
             Posture.orient("landscape-left")
             Posture.hinge(from: 180, to: 95)
             sleep(3)
-            snap("28-tabletop-reader")
+            snap(app, "28-tabletop-reader")
 
             // Inner screen held upright: one page at a time.
             Posture.hinge(from: 95, to: 180)
             sleep(3)
-            snap("29-inner-portrait-reader")
+            snap(app, "29-inner-portrait-reader")
 
             // Folded shut: the outer screen takes over.
             Posture.orient("portrait")
             Posture.hinge(from: 180, to: 0)
             sleep(3)
-            snap("30-closed-reader")
+            snap(app, "30-closed-reader")
         }
         Posture.orient("portrait")
         Posture.hinge(from: 0, to: 0, seconds: 0.1)

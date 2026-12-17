@@ -118,6 +118,12 @@ jobs:
           sleep 5
           xcrun simctl io "$DUO_UDID" screenshot --display=3 build/screenshots/DuoOpen/home-inner.png || true
           xcrun simctl io "$DUO_UDID" screenshot --display=1 build/screenshots/DuoOpen/home-outer.png || true
+          # Raw shots of both displays while the test changes postures, in case the test's own capture misses.
+          ( for i in $(seq -w 1 30); do
+              xcrun simctl io "$DUO_UDID" screenshot --display=3 "build/screenshots/DuoOpen/raw-$i-inner.png" >/dev/null 2>&1
+              xcrun simctl io "$DUO_UDID" screenshot --display=1 "build/screenshots/DuoOpen/raw-$i-outer.png" >/dev/null 2>&1
+              sleep 6
+            done ) &
           xcodebuild test \
             -project BookReader.xcodeproj -scheme BookReader -destination "id=$DUO_UDID" \
             -only-testing:BookReaderUITests/DuoPostureTests \

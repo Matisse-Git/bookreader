@@ -24,7 +24,7 @@ final class ScreenshotTests: XCTestCase {
 
     private func back(_ app: XCUIApplication) {
         let button = app.navigationBars.buttons.element(boundBy: 0)
-        if button.exists && button.isHittable {
+        if button.exists {
             button.tap()
             return
         }
