@@ -118,7 +118,8 @@ final class ScreenshotTests: XCTestCase {
             tile.press(forDuration: 1.2)
             sleep(1)
             snap(app, "06-long-press-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            // The far left edge is clear of the menu on iPhone and on the Duo (where it opens near the top).
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.55)).tap()
             sleep(1)
         }
 

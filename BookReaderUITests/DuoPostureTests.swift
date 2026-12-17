@@ -105,7 +105,7 @@ final class DuoPostureTests: XCTestCase {
         sleep(3)
 
         let app = XCUIApplication()
-        app.launchArguments = ["-demo"]
+        app.launchArguments = ["-demo", "-foldDebug"]
         app.launch()
         sleep(3)
         snap(app, "20-open-library")

@@ -133,6 +133,8 @@ jobs:
       - name: Export screenshots
         if: always()
         run: |
+          mkdir -p build/screenshots/crashes
+          find ~/Library/Logs/DiagnosticReports -name "BookReader*" -mmin -120 -exec cp {} build/screenshots/crashes/ \; 2>/dev/null || true
           for r in Tests Duo DuoOpen; do
             if [ -d build/$r.xcresult ]; then
               mkdir -p build/raw-$r build/screenshots/$r

@@ -26,6 +26,20 @@ enum Fold {
         return windowWidth / 2 - proxy.frame(in: .global).minX
     }
 
+    /// Launch with -foldDebug to print what the split sees, for checking the layout on CI screenshots.
+    static let showsDebug = ProcessInfo.processInfo.arguments.contains("-foldDebug")
+
+    static func debugDescription(_ proxy: GeometryProxy, windowSize: CGSize) -> String {
+        func r(_ rect: CGRect) -> String {
+            "\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height))"
+        }
+        let regions = proxy.reservedRegions(kind: .division, options: .includeInactive)
+            .map { "\(r($0.frame))\($0.isActive ? " on" : " off")" }
+            .joined(separator: "; ")
+        let fold = x(in: proxy, windowWidth: windowSize.width).map { "\(Int($0))" } ?? "nil"
+        return "view \(r(proxy.frame(in: .global))) window \(Int(windowSize.width))x\(Int(windowSize.height)) fold \(fold) div [\(regions)]"
+    }
+
     /// True when the fold runs across the view and the device is half open (tabletop): content belongs
     /// above the fold and controls below it.
     static func horizontalFold(in proxy: GeometryProxy) -> CGRect? {
@@ -98,6 +112,19 @@ struct FoldSplit<Leading: View, Trailing: View, Single: View>: View {
                 }
             } else {
                 single()
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if Fold.showsDebug {
+                GeometryReader { proxy in
+                    Text(Fold.debugDescription(proxy, windowSize: windowSize))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.yellow)
+                        .padding(4)
+                        .background(.black.opacity(0.8))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .accessibilityIdentifier("fold.debug")
+                }
             }
         }
     }
