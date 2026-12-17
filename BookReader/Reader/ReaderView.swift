@@ -326,6 +326,8 @@ private struct ReaderToolbar: ToolbarContent {
             Button("Close", systemImage: "xmark") {
                 model.router.readingVolume = nil
             }
+            // The column's icons are white, as in the design; the iPhone keeps the accent Close.
+            .tint(usesColumn ? .white : nil)
         }
         if !usesColumn && !atEnd {
             // A custom title view would keep a horizontal bar, so in the column the title is drawn on the page.
@@ -345,7 +347,8 @@ private struct ReaderToolbar: ToolbarContent {
             }
             .visibilityPriority(.high)
             if usesColumn && !isStrip {
-                // Page tools sit at the bottom of the column, apart from Close and Bookmark.
+                // The system stacks the vertical column from the top, so the page tools follow Close and
+                // Bookmark there; the spacer only keeps them apart where the system honours it.
                 ToolbarSpacer(.flexible, placement: .primaryAction)
             }
             if usesColumn || isStrip {
@@ -354,9 +357,11 @@ private struct ReaderToolbar: ToolbarContent {
                            systemImage: isStrip ? "list.bullet" : "square.grid.2x2") {
                         model.showGrid = true
                     }
+                    .tint(usesColumn ? .white : nil)
                     Button("Reading Settings", systemImage: "textformat.size") {
                         model.showSettings = true
                     }
+                    .tint(usesColumn ? .white : nil)
                 }
             }
         }
